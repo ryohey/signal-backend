@@ -1,8 +1,11 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Everything other people may see comes from the function `api`, which these
+    // rules do not apply to. Only the editor still reads and writes here, and
+    // only what belongs to the person who is signed in.
     match /songs/{songId} {
-      allow read: if (request.auth != null && request.auth.uid == resource.data.userId) || resource.data.isPublic;
+      allow read: if request.auth != null && request.auth.uid == resource.data.userId;
       allow delete: if request.auth != null && request.auth.uid == resource.data.userId;
       allow update: if request.auth != null 
         && request.auth.uid == resource.data.userId 
@@ -12,13 +15,9 @@ service cloud.firestore {
       allow create: if request.auth != null 
         && request.auth.uid == request.resource.data.userId 
         && (!request.resource.data.keys().hasAny(["playCount"]) || request.resource.data.playCount == 0);
-
-      // increment playCount
-      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(["playCount"])
-        && request.resource.data.playCount == resource.data.get("playCount", 0) + 1;
     }
     match /songData/{songDataId} {
-      allow read: if (request.auth != null && request.auth.uid == resource.data.userId) || resource.data.isPublic;
+      allow read: if request.auth != null && request.auth.uid == resource.data.userId;
       allow delete: if request.auth != null && request.auth.uid == resource.data.userId;
       allow update: if request.auth != null && request.auth.uid == resource.data.userId && request.auth.uid == request.resource.data.userId && request.resource.data.createdAt == resource.data.createdAt;
       allow create: if request.auth != null && request.auth.uid == request.resource.data.userId;
@@ -28,7 +27,7 @@ service cloud.firestore {
       allow write: if false
     }
     match /users/{userId} {
-      allow read: if true;
+      allow read: if request.auth != null && request.auth.uid == userId;
       allow delete: if request.auth != null && request.auth.uid == userId;
       allow update: if request.auth != null && request.auth.uid == userId && request.resource.data.createdAt == resource.data.createdAt;
       allow create: if request.auth != null && request.auth.uid == userId;
