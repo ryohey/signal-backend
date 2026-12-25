@@ -33,7 +33,7 @@ The Admin SDK is not limited by `firestore.rules`, so the API itself has to chec
 
 ## Client
 
-See [client/README.md](client/README.md). To publish a new version to npm, raise the version in `client/package.json`, merge it, and run `pnpm --dir client publish` on `main` (`npm login` first).
+See [client/README.md](client/README.md). To publish a new version to npm, raise the version in `client/package.json`, merge it, and run `pnpm --filter @signal-app/api publish` on `main` (`npm login` first).
 
 ## Deployment
 
