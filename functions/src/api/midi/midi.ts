@@ -4,6 +4,7 @@ import {
   type DocumentSnapshot,
   FieldValue,
   type Firestore,
+  Timestamp,
 } from "firebase-admin/firestore"
 import { createRestrictedAgents, isPublicAddress } from "./publicAgents.js"
 
@@ -12,6 +13,22 @@ const { Midi } = tonejsMidi
 
 // Firestore documents hold 1 MiB, with some room for the other fields
 export const MAX_MIDI_BYTES = 1024 * 1024 - 4096
+
+const DAY = 24 * 60 * 60 * 1000
+const KEEP_DAYS = 30
+
+// Firestore deletes files some time after this, by the TTL policy in
+// firestore.indexes.json
+const createExpiresAt = () => Timestamp.fromMillis(Date.now() + KEEP_DAYS * DAY)
+
+// Written at most once a day for each file
+const needsExtension = (file: DocumentSnapshot) => {
+  const expiresAt: Timestamp | undefined = file.get("expiresAt")
+  return (
+    expiresAt === undefined ||
+    expiresAt.toMillis() < Date.now() + (KEEP_DAYS - 1) * DAY
+  )
+}
 
 // Anyone can pass a URL here, so it must not reach the network of the function.
 // The emulator may also load files of this computer.
@@ -23,7 +40,8 @@ const agents = createRestrictedAgents(
 
 /**
  * Loads a MIDI file of another site, which a browser may not do itself. Every
- * file is downloaded once and kept. Throws when it is not a MIDI file.
+ * file is downloaded once and kept until nobody has used it for a while. Throws
+ * when it is not a MIDI file.
  */
 export const loadMidiFile = async (
   db: Firestore,
@@ -36,6 +54,9 @@ export const loadMidiFile = async (
   const midis = db.collection("midis")
   const stored = (await midis.where("url", "==", url).limit(1).get()).docs[0]
   if (stored !== undefined) {
+    if (needsExtension(stored)) {
+      await stored.ref.update({ expiresAt: createExpiresAt() })
+    }
     return stored
   }
 
@@ -55,6 +76,7 @@ export const loadMidiFile = async (
     data,
     createdAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),
+    expiresAt: createExpiresAt(),
   })
   return ref.get()
 }
