@@ -1,0 +1,18 @@
+# @signal-app/api
+
+Signs people in to [signal](https://github.com/ryohey/signal) and calls the API of [signal-backend](https://github.com/ryohey/signal-backend) with typed routes ([Hono RPC](https://hono.dev/docs/guides/rpc)). It hides Firebase from the apps.
+
+```ts
+import { createClient } from "@signal-app/api"
+
+const client = createClient({
+  firebaseConfig: { apiKey, authDomain, projectId },
+  // Only in development
+  emulatorHost: "localhost",
+})
+
+await client.auth.signIn("google")
+const res = await client.api.songs.$get({ query: {} })
+```
+
+The ID token is sent with every call when someone is signed in.
