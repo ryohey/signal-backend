@@ -2,7 +2,7 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { deleteApp, initializeApp } from "firebase-admin/app"
 import { getAuth } from "firebase-admin/auth"
-import { getFirestore } from "firebase-admin/firestore"
+import { FieldValue, getFirestore } from "firebase-admin/firestore"
 import { afterAll, expect, it, vi } from "vitest"
 
 // Runs against the functions in their emulator, as built by the test script
@@ -137,6 +137,18 @@ it("stores a MIDI file from another site once, and refuses other files", async (
       midi,
     )
     expect(await store("/song.mid")).toEqual(first)
+
+    // Every use keeps it for another 30 days, also files from before that
+    const ref = db.doc(`midis/${first.docId}`)
+    const daysLeft = async () =>
+      ((await ref.get()).get("expiresAt").toMillis() - Date.now()) / 86400000
+    expect(await daysLeft()).toBeCloseTo(30, 1)
+    for (const expiresAt of [new Date(), FieldValue.delete()]) {
+      await ref.update({ expiresAt })
+      expect(await store("/song.mid")).toEqual(first)
+      expect(await daysLeft()).toBeCloseTo(30, 1)
+    }
+
     expect((await store("/page.html")).status).toBe(500)
     for (const midiFileUrl of [
       "http://169.254.169.254/",

@@ -38,3 +38,5 @@ See [client/README.md](client/README.md). To publish a new version to npm, raise
 ## Deployment
 
 `pnpm run deploy` deploys the rules, the indexes and the functions. `pnpm deploy` is another command of pnpm.
+
+MIDI files of other sites (`midis`) are a cache. Firestore deletes those that nobody has used for 30 days, by the TTL policy in `firestore.indexes.json`.
