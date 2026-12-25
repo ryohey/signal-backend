@@ -1,0 +1,35 @@
+{
+  "name": "@signal-app/client",
+  "version": "0.0.1",
+  "description": "Client of the backend of signal",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ryohey/signal-backend.git",
+    "directory": "client"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "firebase": "13.5.1"
+  },
+  "devDependencies": {
+    "hono": "5.0.5",
+    "tsdown": "0.23.12"
+  }
+}
