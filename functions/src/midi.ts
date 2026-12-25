@@ -2,7 +2,8 @@ import { getFirestore } from "firebase-admin/firestore"
 import * as functions from "firebase-functions/v1"
 import { loadMidiFile } from "./api/midi/midi.js"
 
-// For editors from before the API had a route for this
+// For editors from before the API had a route for this. They also call it for
+// people who are not signed in, who open a link with the address of a file.
 export const storeMidiFile = functions.https.onCall(async ({ midiFileUrl }) => {
   try {
     const { id } = await loadMidiFile(getFirestore(), midiFileUrl)
