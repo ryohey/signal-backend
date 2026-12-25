@@ -38,6 +38,12 @@ interface Viewer {
   name: string
 }
 
+/**
+ * Older desktop apps ask people to update. Raise it before something is removed
+ * that they still use. Versions up to 0.5.0 do not ask for it.
+ */
+const MINIMUM_DESKTOP_VERSION = "0.0.0"
+
 const getViewer = async (
   auth: Pick<Auth, "verifyIdToken">,
   header: string | undefined,
@@ -188,6 +194,9 @@ export const createApp = ({ db, auth }: Services) =>
       (await unpublishSong(db, c.req.param("id"), c.var.viewer.id))
         ? c.body(null, 204)
         : c.json({ error: "Song not found" }, 404),
+    )
+    .get("/desktop", (c) =>
+      c.json({ minimumVersion: MINIMUM_DESKTOP_VERSION }, 200),
     )
     // A MIDI file of another site
     .get("/midi", midiQuery, async (c) => {
