@@ -24,6 +24,10 @@ Needs Node 24 (`fnm use` or `nvm use`), pnpm, and Java 21 or later for the emula
 - `GET /songs?limit=&cursor=` - Published songs, newest first. `nextCursor` is null on the last page.
 - `GET /songs/:id` - One song. Private songs answer 404 to everyone but their owner.
 - `GET /songs/:id/midi` - The MIDI file of the song, with the same rule.
+- `POST /songs/:id/plays` - Counts a play of a published song.
+- `GET /users/:id` - Name and bio.
+- `GET /users/:id/songs?limit=&cursor=` - Published songs of one person, newest first. Someone who looks at their own list also gets the private songs, and the last changed song comes first.
+- `PUT /profile` - Saves name and bio of the person who signed in, and copies them to their songs.
 
 The Admin SDK is not limited by `firestore.rules`, so the API itself has to check who may see or change something. Released apps keep calling the API, so add to it and do not change or remove what is there.
 

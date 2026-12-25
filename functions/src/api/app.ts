@@ -7,30 +7,61 @@ import { createMiddleware } from "hono/factory"
 import { HTTPException } from "hono/http-exception"
 import { z } from "zod"
 import { decodeCursor } from "./songs/cursor.js"
-import { getSong, getSongMidi, listPublicSongs } from "./songs/songs.js"
+import {
+  countPlay,
+  getSong,
+  getSongMidi,
+  listPublicSongs,
+  listSongsOfUser,
+} from "./songs/songs.js"
+import { getUser, profileSchema, saveProfile } from "./users/users.js"
 
 export interface Services {
   db: Firestore
   auth: Pick<Auth, "verifyIdToken">
 }
 
-/** Sets viewerId to the person who signed in, or to null without a token */
+interface Viewer {
+  id: string
+  /** The name of the account, not of the profile */
+  name: string
+}
+
+const getViewer = async (
+  auth: Services["auth"],
+  header: string | undefined,
+) => {
+  const token = header?.match(/^Bearer (.+)$/)?.[1]
+  if (token === undefined) {
+    return null
+  }
+  try {
+    const { uid, name } = await auth.verifyIdToken(token)
+    return { id: uid, name: typeof name === "string" ? name : "" }
+  } catch {
+    throw new HTTPException(401, { message: "Invalid ID token" })
+  }
+}
+
+/** Sets viewer to the person who signed in, or to null without a token */
 const viewer = (auth: Services["auth"]) =>
-  createMiddleware<{ Variables: { viewerId: string | null } }>(
+  createMiddleware<{ Variables: { viewer: Viewer | null } }>(
     async (c, next) => {
-      const token = c.req.header("Authorization")?.match(/^Bearer (.+)$/)?.[1]
-      if (token === undefined) {
-        c.set("viewerId", null)
-      } else {
-        try {
-          c.set("viewerId", (await auth.verifyIdToken(token)).uid)
-        } catch {
-          throw new HTTPException(401, { message: "Invalid ID token" })
-        }
-      }
+      c.set("viewer", await getViewer(auth, c.req.header("Authorization")))
       await next()
     },
   )
+
+/** Like viewer, for routes that need someone to be signed in */
+const signedIn = (auth: Services["auth"]) =>
+  createMiddleware<{ Variables: { viewer: Viewer } }>(async (c, next) => {
+    const viewer = await getViewer(auth, c.req.header("Authorization"))
+    if (viewer === null) {
+      throw new HTTPException(401, { message: "Sign in first" })
+    }
+    c.set("viewer", viewer)
+    await next()
+  })
 
 const listQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(30),
@@ -53,6 +84,12 @@ const listQuery = zValidator("query", listQuerySchema, (result, c) =>
     : c.json({ error: z.prettifyError(result.error) }, 400),
 )
 
+const profileJson = zValidator("json", profileSchema, (result, c) =>
+  result.success
+    ? undefined
+    : c.json({ error: z.prettifyError(result.error) }, 400),
+)
+
 // Routes are chained so that the client can infer them from AppType
 export const createApp = ({ db, auth }: Services) =>
   new Hono()
@@ -64,7 +101,11 @@ export const createApp = ({ db, auth }: Services) =>
       return c.json(await listPublicSongs(db, { limit, cursor }), 200)
     })
     .get("/songs/:id", viewer(auth), async (c) => {
-      const song = await getSong(db, c.req.param("id"), c.var.viewerId)
+      const song = await getSong(
+        db,
+        c.req.param("id"),
+        c.var.viewer?.id ?? null,
+      )
       if (song === null) {
         // Also for songs that are private, so that they can not be found out
         return c.json({ error: "Song not found" }, 404)
@@ -72,12 +113,48 @@ export const createApp = ({ db, auth }: Services) =>
       return c.json(song, 200)
     })
     .get("/songs/:id/midi", viewer(auth), async (c) => {
-      const midi = await getSongMidi(db, c.req.param("id"), c.var.viewerId)
+      const midi = await getSongMidi(
+        db,
+        c.req.param("id"),
+        c.var.viewer?.id ?? null,
+      )
       if (midi === null) {
         return c.json({ error: "Song not found" }, 404)
       }
       return c.body(new Uint8Array(midi), 200, { "Content-Type": "audio/midi" })
     })
+    .post("/songs/:id/plays", async (c) =>
+      (await countPlay(db, c.req.param("id")))
+        ? c.body(null, 204)
+        : c.json({ error: "Song not found" }, 404),
+    )
+    .get("/users/:id", viewer(auth), async (c) => {
+      const id = c.req.param("id")
+      const user = await getUser(db, id)
+      if (user !== null) {
+        return c.json(user, 200)
+      }
+      const { viewer } = c.var
+      if (viewer?.id === id) {
+        // The profile is saved when the person edits it for the first time
+        return c.json({ id, name: viewer.name, bio: "" }, 200)
+      }
+      return c.json({ error: "User not found" }, 404)
+    })
+    .get("/users/:id/songs", listQuery, viewer(auth), async (c) => {
+      const { limit, cursor = null } = c.req.valid("query")
+      const viewerId = c.var.viewer?.id ?? null
+      return c.json(
+        await listSongsOfUser(db, c.req.param("id"), viewerId, {
+          limit,
+          cursor,
+        }),
+        200,
+      )
+    })
+    .put("/profile", signedIn(auth), profileJson, async (c) =>
+      c.json(await saveProfile(db, c.var.viewer.id, c.req.valid("json")), 200),
+    )
 
 // Written as a function so that the declaration spells the routes out, without
 // the types of firebase-admin, which the client can not see
