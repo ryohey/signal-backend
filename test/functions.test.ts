@@ -138,6 +138,14 @@ it("stores a MIDI file from another site once, and refuses other files", async (
     )
     expect(await store("/song.mid")).toEqual(first)
     expect((await store("/page.html")).status).toBe(500)
+    for (const midiFileUrl of [
+      "http://169.254.169.254/",
+      "http://[::1]/",
+      "file:///etc/hosts",
+    ]) {
+      const res = await call("storeMidiFile", { midiFileUrl })
+      expect(res.status).toBe(500)
+    }
 
     const load = (path: string) =>
       fetch(`${FUNCTIONS}/api/midi?url=${encodeURIComponent(site + path)}`)
