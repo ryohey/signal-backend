@@ -1,3 +1,5 @@
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { deleteApp, initializeApp } from "firebase-admin/app"
 import { getAuth } from "firebase-admin/auth"
 import { getFirestore } from "firebase-admin/firestore"
@@ -29,11 +31,15 @@ const signIn = async (uid: string) => {
   return { Authorization: `Bearer ${idToken}` }
 }
 
-const deleteAccount = (headers: Record<string, string>) =>
-  fetch(`${FUNCTIONS}/deleteAccount`, {
+const call = (
+  name: string,
+  data: unknown = null,
+  headers: Record<string, string> = {},
+) =>
+  fetch(`${FUNCTIONS}/${name}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
-    body: JSON.stringify({ data: null }),
+    body: JSON.stringify({ data }),
   })
 
 it("serves the API, also to pages of other origins", async () => {
@@ -80,12 +86,41 @@ it("deletes an account with everything that belongs to it", async () => {
   await db.doc("songData/erin").set({ userId: "erin" })
   await db.doc("songs/other").set({ userId: "frank" })
 
-  expect((await deleteAccount({})).status).toBe(401)
-  expect((await deleteAccount(headers)).status).toBe(200)
+  expect((await call("deleteAccount")).status).toBe(401)
+  expect((await call("deleteAccount", null, headers)).status).toBe(200)
 
   for (const path of ["users/erin", "songs/erin", "songData/erin"]) {
     expect((await db.doc(path).get()).exists).toBe(false)
   }
   expect((await db.doc("songs/other").get()).exists).toBe(true)
   await expect(auth.getUser("erin")).rejects.toThrow()
+})
+
+it("stores a MIDI file from another site once, and refuses other files", async () => {
+  const midi = Buffer.from(
+    "MThd\0\0\0\x06\0\0\0\x01\x01\xe0MTrk\0\0\0\x04\0\xff\x2f\0",
+    "latin1",
+  )
+  const server = createServer((req, res) =>
+    res.end(req.url === "/song.mid" ? midi : "not a MIDI file"),
+  ).listen(0, "127.0.0.1")
+  await vi.waitFor(() => expect(server.listening).toBe(true))
+  const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+
+  try {
+    const store = async (path: string) => {
+      const res = await call("storeMidiFile", { midiFileUrl: site + path })
+      const body = (await res.json()) as { result?: { docId: string } }
+      return { status: res.status, docId: body.result?.docId }
+    }
+    const first = await store("/song.mid")
+    expect(first.status).toBe(200)
+    expect((await db.doc(`midis/${first.docId}`).get()).get("data")).toEqual(
+      midi,
+    )
+    expect(await store("/song.mid")).toEqual(first)
+    expect((await store("/page.html")).status).toBe(500)
+  } finally {
+    server.close()
+  }
 })

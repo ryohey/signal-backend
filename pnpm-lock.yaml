@@ -73,8 +73,8 @@ importers:
         specifier: 7.4.1
         version: 7.4.1(firebase-admin@14.7.0(@firebase/app-compat@0.5.24)(@firebase/app@0.16.8))
       googleapis:
-        specifier: 191.0.0
-        version: 191.0.0
+        specifier: 148.0.0
+        version: 148.0.0
       hono:
         specifier: 5.0.5
         version: 5.0.5
@@ -2014,13 +2014,17 @@ packages:
     resolution: {integrity: sha512-4HXp/fPuY9ikEz1oCZeYe8fPGvOo0jF9uB2SSSWsDCzHRUeZhTjmpHOHxxeH4V2LnKUFDeHmjYnmvQo+94XpMg==}
     engines: {node: '>=22'}
 
+  googleapis-common@7.2.0:
+    resolution: {integrity: sha512-/fhDZEJZvOV3X5jmD+fKxMqma5q2Q9nZNSF3kn1F18tpxmA86BcTxAGBQdM0N89Z3bEaIs+HVznSmFJEAmMTjA==}
+    engines: {node: '>=14.0.0'}
+
   googleapis-common@9.4.2:
     resolution: {integrity: sha512-IyNrnXE17Xw/Vye1sl+A3e54ecmxzXTY4rmhWEzggLMnzwMaaO7mmRT1fZHtJCBfecvFk/7Oan90Rn5Zr9K4pg==}
     engines: {node: '>=22'}
 
-  googleapis@191.0.0:
-    resolution: {integrity: sha512-Zf0oyCPWJAk3x0BWamOnlwp5BVNIaE2BNlxq0M4wNgCy0F6YbPj+8cl6xc7EdFsf/SKmO52S9Juo9jNahAuI1Q==}
-    engines: {node: '>=22.0.0'}
+  googleapis@148.0.0:
+    resolution: {integrity: sha512-8PDG5VItm6E1TdZWDqtRrUJSlBcNwz0/MwCa6AL81y/RxPGXJRUwKqGZfCoVX1ZBbfr3I4NkDxBmeTyOAZSWqw==}
+    engines: {node: '>=14.0.0'}
 
   gopd@1.2.0:
     resolution: {integrity: sha512-ZUKRh6/kUFoAiTAtTYPZJ3hw9wNxx+BIBOijnlG9PnrJsCcSjs1wyyD6vJpaYtgnzDrKYRSqf3OO6Rfa93xsRg==}
@@ -5898,6 +5902,18 @@ snapshots:
 
   google-logging-utils@2.4.0: {}
 
+  googleapis-common@7.2.0:
+    dependencies:
+      extend: 3.0.2
+      gaxios: 6.7.1
+      google-auth-library: 9.15.1
+      qs: 6.17.2
+      url-template: 2.0.8
+      uuid: 9.0.1
+    transitivePeerDependencies:
+      - encoding
+      - supports-color
+
   googleapis-common@9.4.2:
     dependencies:
       extend: 3.0.2
@@ -5909,11 +5925,12 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  googleapis@191.0.0:
+  googleapis@148.0.0:
     dependencies:
-      google-auth-library: 11.4.1
-      googleapis-common: 9.4.2
+      google-auth-library: 9.15.1
+      googleapis-common: 7.2.0
     transitivePeerDependencies:
+      - encoding
       - supports-color
 
   gopd@1.2.0: {}
