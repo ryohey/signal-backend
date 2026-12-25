@@ -38,7 +38,9 @@ The Admin SDK is not limited by `firestore.rules`, so the API itself has to chec
 
 ## Client
 
-See [client/README.md](client/README.md). To publish a new version to npm, raise the version in `client/package.json`, merge it, and run `pnpm --filter @signal-app/api publish` on `main` (`npm login` first).
+See [client/README.md](client/README.md). To publish a new version to npm, raise the version in `client/package.json` and merge it. The workflow "CI" publishes it after the deployment.
+
+npm trusts this workflow, so no token is stored ([trusted publishing](https://docs.npmjs.com/trusted-publishers)). The settings of the package on npmjs.com name the repository, the file `ci.yml`, and the action `npm publish`. Rename them there too when they change here.
 
 ## Deployment
 
