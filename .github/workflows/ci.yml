@@ -60,3 +60,38 @@ jobs:
       # Without --force, so that it fails when a function was removed from the
       # source. Delete it by hand, because released apps may still call it.
       - run: pnpm run deploy --non-interactive
+
+  # Publishes a new version of the client, see "Client" in the README. After the
+  # deployment, because it may call routes that are new.
+  publish:
+    needs: deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: publish
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - id: version
+        run: |
+          package=$(node -p 'const p = require("./package.json"); `${p.name}@${p.version}`')
+          if [ -n "$(npm view "$package" version 2>/dev/null)" ]; then
+            echo "$package is on npm already"
+          else
+            echo "is-new=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.version.outputs.is-new == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm pack --out package.tgz
+          npm publish ./package.tgz
