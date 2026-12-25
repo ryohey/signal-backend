@@ -6,6 +6,7 @@ import { cors } from "hono/cors"
 import { createMiddleware } from "hono/factory"
 import { HTTPException } from "hono/http-exception"
 import { z } from "zod"
+import { appConfig } from "./config.js"
 import { loadMidiFile, MAX_MIDI_BYTES } from "./midi/midi.js"
 import { decodeCursor } from "./songs/cursor.js"
 import {
@@ -37,12 +38,6 @@ interface Viewer {
   /** The name of the account, not of the profile */
   name: string
 }
-
-/**
- * Older desktop apps ask people to update. Raise it before something is removed
- * that they still use. Versions up to 0.5.0 do not ask for it.
- */
-const MINIMUM_DESKTOP_VERSION = "0.0.0"
 
 const getViewer = async (
   auth: Pick<Auth, "verifyIdToken">,
@@ -195,9 +190,7 @@ export const createApp = ({ db, auth }: Services) =>
         ? c.body(null, 204)
         : c.json({ error: "Song not found" }, 404),
     )
-    .get("/desktop", (c) =>
-      c.json({ minimumVersion: MINIMUM_DESKTOP_VERSION }, 200),
-    )
+    .get("/config", (c) => c.json(appConfig, 200))
     // A MIDI file of another site
     .get("/midi", midiQuery, async (c) => {
       const { url } = c.req.valid("query")

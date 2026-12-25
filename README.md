@@ -32,7 +32,7 @@ Needs Node 24 (`fnm use` or `nvm use`), pnpm, and Java 21 or later for the emula
 - `PUT /profile` - Saves name and bio of the person who signed in, and copies them to their songs.
 - `DELETE /account` - Deletes the account of the person who signed in, with everything that belongs to it.
 - `GET /midi?url=` - A MIDI file of another site.
-- `GET /desktop` - The oldest version of the desktop app that is supported.
+- `GET /config` - What apps load when they start, without waiting for it. For now only the oldest supported version of the desktop app. It is in `functions/src/api/config.ts`.
 
 The Admin SDK is not limited by `firestore.rules`, so the API itself has to check who may see or change something. Released apps keep calling the API, so add to it and do not change or remove what is there.
 

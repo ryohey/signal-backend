@@ -398,7 +398,7 @@ test("only loads MIDI files from web addresses", async () => {
   }
 })
 
-test("tells desktop apps the oldest version that is supported", async () => {
-  const res = await api.desktop.$get()
-  expect((await res.json()).minimumVersion).toMatch(/^\d+\.\d+\.\d+$/)
+test("tells apps their settings, without an account", async () => {
+  const res = await api.config.$get()
+  expect((await res.json()).desktop.minimumVersion).toMatch(/^\d+\.\d+\.\d+$/)
 })
