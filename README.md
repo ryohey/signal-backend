@@ -37,6 +37,10 @@ See [client/README.md](client/README.md). To publish a new version to npm, raise
 
 ## Deployment
 
-`pnpm run deploy` deploys the rules, the indexes and the functions. `pnpm deploy` is another command of pnpm.
+A merge to `main` deploys the rules, the indexes and the functions, once the checks have passed. To deploy again, run the workflow "CI" by hand. It does not delete functions that were removed from the source. The deployment then fails until they are deleted with `firebase functions:delete`.
+
+To deploy from a computer, use `pnpm run deploy`. `pnpm deploy` is another command of pnpm.
+
+GitHub signs in to Google Cloud without a stored key (Workload Identity Federation). Only the `main` branch of this repository can use the service account. To set it up, an owner of the project runs `bash scripts/setup-deploy.sh` in [Cloud Shell](https://shell.cloud.google.com), and saves what it prints as the repository variable `GCP_WORKLOAD_IDENTITY_PROVIDER`. Without the variable nothing is deployed.
 
 MIDI files of other sites (`midis`) are a cache. Firestore deletes those that nobody has used for 30 days, by the TTL policy in `firestore.indexes.json`.

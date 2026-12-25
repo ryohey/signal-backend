@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  # To deploy main again
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   check:
@@ -25,3 +30,33 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm build
       - run: pnpm test
+
+  # See "Deployment" in the README for the setup
+  deploy:
+    needs: check
+    if: >-
+      github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main' &&
+      vars.GCP_WORKLOAD_IDENTITY_PROVIDER != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: github-deploy@signal-9546d.iam.gserviceaccount.com
+      # Without --force, so that it fails when a function was removed from the
+      # source. Delete it by hand, because released apps may still call it.
+      - run: pnpm run deploy --non-interactive
