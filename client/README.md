@@ -11,6 +11,9 @@ const client = createClient({
   emulatorHost: "localhost",
 })
 
+// When the buttons to sign in appear. Without it Safari blocks the window
+await client.auth.prepareSignIn()
+// Later, in the click handler
 await client.auth.signIn("google")
 const res = await client.api.songs.$get({ query: {} })
 ```
