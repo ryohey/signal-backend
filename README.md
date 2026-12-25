@@ -5,7 +5,7 @@ The backend of [signal](https://github.com/ryohey/signal) and [signal-community]
 ## Structure
 
 - `functions` - Cloud Functions. `functions/src/api` is one Hono app, deployed as the function `api`.
-- `client` - `@signal-app/client`, which apps use to sign in and to call the API. It hides Firebase from them.
+- `client` - `@signal-app/api`, which apps use to sign in and to call the API. It hides Firebase from them.
 - `firestore.rules`, `firestore.indexes.json` - The editor and older desktop versions still use Firestore directly, so the rules have to stay compatible with them.
 - `test` - Tests of the rules and of the functions in their emulator.
 
@@ -33,18 +33,7 @@ The Admin SDK is not limited by `firestore.rules`, so the API itself has to chec
 
 ## Client
 
-```ts
-const client = createClient({
-  firebaseConfig: { apiKey, authDomain, projectId },
-  // Only in development
-  emulatorHost: "localhost",
-})
-
-await client.auth.signIn("google")
-const res = await client.api.songs.$get({ query: {} })
-```
-
-The ID token is sent with every call when someone is signed in.
+See [client/README.md](client/README.md). To publish a new version to npm, raise the version in `client/package.json`, merge it, and run `pnpm --dir client publish` on `main` (`npm login` first).
 
 ## Deployment
 
