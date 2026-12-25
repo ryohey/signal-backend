@@ -6,19 +6,30 @@ import { cors } from "hono/cors"
 import { createMiddleware } from "hono/factory"
 import { HTTPException } from "hono/http-exception"
 import { z } from "zod"
+import { loadMidiFile, MAX_MIDI_BYTES } from "./midi/midi.js"
 import { decodeCursor } from "./songs/cursor.js"
 import {
   countPlay,
+  createSong,
+  deleteSong,
   getSong,
   getSongMidi,
   listPublicSongs,
   listSongsOfUser,
+  publishSong,
+  unpublishSong,
+  updateSong,
 } from "./songs/songs.js"
-import { getUser, profileSchema, saveProfile } from "./users/users.js"
+import {
+  deleteUser,
+  getUser,
+  profileSchema,
+  saveProfile,
+} from "./users/users.js"
 
 export interface Services {
   db: Firestore
-  auth: Pick<Auth, "verifyIdToken">
+  auth: Pick<Auth, "verifyIdToken" | "deleteUser">
 }
 
 interface Viewer {
@@ -28,7 +39,7 @@ interface Viewer {
 }
 
 const getViewer = async (
-  auth: Services["auth"],
+  auth: Pick<Auth, "verifyIdToken">,
   header: string | undefined,
 ) => {
   const token = header?.match(/^Bearer (.+)$/)?.[1]
@@ -90,6 +101,31 @@ const profileJson = zValidator("json", profileSchema, (result, c) =>
     : c.json({ error: z.prettifyError(result.error) }, 400),
 )
 
+const songForm = zValidator(
+  "form",
+  z.object({ name: z.string().max(1000), midi: z.file() }),
+  (result, c) =>
+    result.success
+      ? undefined
+      : c.json({ error: z.prettifyError(result.error) }, 400),
+)
+
+const readContent = async ({ name, midi }: { name: string; midi: File }) => {
+  if (midi.size > MAX_MIDI_BYTES) {
+    throw new HTTPException(413, { message: "The song is too large" })
+  }
+  return { name, midi: await midi.bytes() }
+}
+
+const midiQuery = zValidator(
+  "query",
+  z.object({ url: z.url({ protocol: /^https?$/ }) }),
+  (result, c) =>
+    result.success
+      ? undefined
+      : c.json({ error: z.prettifyError(result.error) }, 400),
+)
+
 // Routes are chained so that the client can infer them from AppType
 export const createApp = ({ db, auth }: Services) =>
   new Hono()
@@ -128,6 +164,44 @@ export const createApp = ({ db, auth }: Services) =>
         ? c.body(null, 204)
         : c.json({ error: "Song not found" }, 404),
     )
+    .post("/songs", signedIn(auth), songForm, async (c) => {
+      const content = await readContent(c.req.valid("form"))
+      return c.json({ id: await createSong(db, c.var.viewer.id, content) }, 201)
+    })
+    .put("/songs/:id", signedIn(auth), songForm, async (c) => {
+      const content = await readContent(c.req.valid("form"))
+      return (await updateSong(db, c.req.param("id"), c.var.viewer.id, content))
+        ? c.body(null, 204)
+        : c.json({ error: "Song not found" }, 404)
+    })
+    .delete("/songs/:id", signedIn(auth), async (c) =>
+      (await deleteSong(db, c.req.param("id"), c.var.viewer.id))
+        ? c.body(null, 204)
+        : c.json({ error: "Song not found" }, 404),
+    )
+    .post("/songs/:id/publish", signedIn(auth), async (c) =>
+      (await publishSong(db, c.req.param("id"), c.var.viewer))
+        ? c.body(null, 204)
+        : c.json({ error: "Song not found" }, 404),
+    )
+    .post("/songs/:id/unpublish", signedIn(auth), async (c) =>
+      (await unpublishSong(db, c.req.param("id"), c.var.viewer.id))
+        ? c.body(null, 204)
+        : c.json({ error: "Song not found" }, 404),
+    )
+    // A MIDI file of another site
+    .get("/midi", midiQuery, async (c) => {
+      const { url } = c.req.valid("query")
+      try {
+        const file = await loadMidiFile(db, url)
+        return c.body(new Uint8Array(file.get("data")), 200, {
+          "Content-Type": "audio/midi",
+        })
+      } catch (e) {
+        console.error(`Failed to load ${url}`, e)
+        return c.json({ error: "Failed to load the MIDI file" }, 502)
+      }
+    })
     .get("/users/:id", viewer(auth), async (c) => {
       const id = c.req.param("id")
       const user = await getUser(db, id)
@@ -155,6 +229,10 @@ export const createApp = ({ db, auth }: Services) =>
     .put("/profile", signedIn(auth), profileJson, async (c) =>
       c.json(await saveProfile(db, c.var.viewer.id, c.req.valid("json")), 200),
     )
+    .delete("/account", signedIn(auth), async (c) => {
+      await deleteUser(db, auth, c.var.viewer.id)
+      return c.body(null, 204)
+    })
 
 // Written as a function so that the declaration spells the routes out, without
 // the types of firebase-admin, which the client can not see

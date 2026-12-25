@@ -66,6 +66,24 @@ it("recognizes the owner of a private song by the ID token", async () => {
   )
 })
 
+it("receives a song as a form", async () => {
+  const body = new FormData()
+  body.append("name", "sent")
+  body.append("midi", new File([new Uint8Array([0, 13, 10, 255])], "song.mid"))
+  const res = await fetch(`${FUNCTIONS}/api/songs`, {
+    method: "POST",
+    headers: await signIn("grace"),
+    body,
+  })
+  expect(res.status).toBe(201)
+  const { id } = (await res.json()) as { id: string }
+  const song = await db.doc(`songs/${id}`).get()
+  expect(song.data()).toMatchObject({ name: "sent", userId: "grace" })
+  expect((await song.get("dataRef").get()).get("data")).toEqual(
+    Buffer.from([0, 13, 10, 255]),
+  )
+})
+
 it("copies a changed profile to the songs of the author", async () => {
   await db.doc("songs/copied").set({ userId: "dave", user: { name: "Dave" } })
   await db.doc("users/dave").set({ name: "Dave" })
@@ -120,6 +138,12 @@ it("stores a MIDI file from another site once, and refuses other files", async (
     )
     expect(await store("/song.mid")).toEqual(first)
     expect((await store("/page.html")).status).toBe(500)
+
+    const load = (path: string) =>
+      fetch(`${FUNCTIONS}/api/midi?url=${encodeURIComponent(site + path)}`)
+    const loaded = await load("/song.mid")
+    expect(Buffer.from(await loaded.arrayBuffer())).toEqual(midi)
+    expect((await load("/page.html")).status).toBe(502)
   } finally {
     server.close()
   }

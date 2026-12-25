@@ -8,6 +8,7 @@ import { type AppType, createApp } from "./app.js"
 // Runs against the Firestore emulator, see the test script
 const firebase = initializeApp({ projectId: "demo-signal" })
 const db = getFirestore(firebase)
+const deletedAccounts: string[] = []
 const app = createApp({
   db,
   // The token of a person is "token-" and their ID
@@ -18,6 +19,9 @@ const app = createApp({
         throw new Error("Invalid token")
       }
       return { uid, name: `Account of ${uid}` } as unknown as DecodedIdToken
+    },
+    deleteUser: async (uid) => {
+      deletedAccounts.push(uid)
     },
   },
 })
@@ -253,4 +257,143 @@ test("does not save a profile without an account or a name", async () => {
   const empty = { json: { name: "  ", bio: "" } }
   expect((await api.profile.$put(empty, as("alice"))).status).toBe(400)
   expect((await db.doc("users/alice").get()).exists).toBe(false)
+})
+
+const form = (name: string, bytes = midi) => ({
+  name,
+  midi: new File([bytes], "song.mid"),
+})
+
+const create = async (userId: string, name = "song") => {
+  const res = await api.songs.$post({ form: form(name) }, as(userId))
+  if (res.status !== 201) {
+    throw new Error(`Unexpected status ${res.status}`)
+  }
+  return (await res.json()).id
+}
+
+const midiOf = async (id: string, userId: string) => {
+  const res = await api.songs[":id"].midi.$get({ param: { id } }, as(userId))
+  return res.status === 200 ? new Uint8Array(await res.arrayBuffer()) : null
+}
+
+test("a new song is private, and can be saved again", async () => {
+  const id = await create("alice")
+  const param = { id }
+  expect((await api.songs[":id"].$get({ param })).status).toBe(404)
+  expect(await midiOf(id, "alice")).toEqual(midi)
+
+  const before = (await db.doc(`songs/${id}`).get()).data()
+  const changed = new Uint8Array([...midi, 128])
+  const res = await api.songs[":id"].$put(
+    { param, form: form("new name", changed) },
+    as("alice"),
+  )
+  expect(res.status).toBe(204)
+  expect(await midiOf(id, "alice")).toEqual(changed)
+  const after = (await db.doc(`songs/${id}`).get()).data()
+  expect(after?.name).toBe("new name")
+  expect(after?.dataRef.path).toBe(before?.dataRef.path)
+  expect(after?.createdAt).toEqual(before?.createdAt)
+  expect(after?.updatedAt.valueOf() > before?.updatedAt.valueOf()).toBe(true)
+})
+
+test("publishes a song with its author, and takes it back", async () => {
+  const id = await create("alice")
+  const param = { id }
+  expect(
+    (await api.songs[":id"].publish.$post({ param }, as("alice"))).status,
+  ).toBe(204)
+  expect((await list()).songs).toMatchObject([
+    { id, author: { id: "alice", name: "Account of alice" } },
+  ])
+  expect(await midiOf(id, "bob")).toEqual(midi)
+  // Others can open the page of the author now
+  const page = await api.users[":id"].$get({ param: { id: "alice" } })
+  expect(page.status).toBe(200)
+
+  expect(
+    (await api.songs[":id"].unpublish.$post({ param }, as("alice"))).status,
+  ).toBe(204)
+  expect((await list()).songs).toEqual([])
+  expect(await midiOf(id, "bob")).toBeNull()
+})
+
+test("publishes with the profile the author wrote", async () => {
+  const profile = { name: "DJ Alice", bio: "Hi" }
+  await db.doc("users/alice").set(profile)
+  const id = await create("alice")
+  await api.songs[":id"].publish.$post({ param: { id } }, as("alice"))
+  expect((await db.doc(`songs/${id}`).get()).get("user")).toEqual(profile)
+  expect((await db.doc("users/alice").get()).data()).toEqual(profile)
+})
+
+test("deletes a song with its data, also when the data is gone", async () => {
+  const param = { id: await create("alice") }
+  const remove = () => api.songs[":id"].$delete({ param }, as("alice"))
+  expect((await remove()).status).toBe(204)
+  expect((await remove()).status).toBe(404)
+  expect((await db.collection("songData").get()).empty).toBe(true)
+
+  await addSong("no-data")
+  await db.doc("songData/no-data-data").delete()
+  param.id = "no-data"
+  expect((await remove()).status).toBe(204)
+})
+
+test("nobody else can change a song, also when it is published", async () => {
+  await addSong("song")
+  // A song of Bob that points to the data of Alice
+  await addSong("bait", {
+    userId: "bob",
+    dataRef: db.doc("songData/song-data"),
+  })
+  const read = async () => [
+    (await db.doc("songs/song").get()).data(),
+    (await db.doc("songData/song-data").get()).data(),
+  ]
+  const before = await read()
+
+  const change = async (id: string, options?: ReturnType<typeof as>) => {
+    const song = api.songs[":id"]
+    const param = { id }
+    const responses = [
+      await song.$put({ param, form: form("x") }, options),
+      await song.publish.$post({ param }, options),
+      await song.unpublish.$post({ param }, options),
+      await song.$delete({ param }, options),
+    ]
+    return responses.map((res) => res.status)
+  }
+  expect(await change("song")).toEqual([401, 401, 401, 401])
+  expect(await change("song", as("bob"))).toEqual([404, 404, 404, 404])
+  expect(await change("bait", as("bob"))).toEqual([404, 404, 204, 204])
+  expect(await read()).toEqual(before)
+  expect((await api.songs.$post({ form: form("x") })).status).toBe(401)
+})
+
+test("keeps songs that fit into a document, and refuses larger ones", async () => {
+  const post = (bytes: number) =>
+    api.songs.$post({ form: form("big", new Uint8Array(bytes)) }, as("alice"))
+  expect((await post(1024 * 1024 - 4096)).status).toBe(201)
+  expect((await post(1024 * 1024 - 4095)).status).toBe(413)
+})
+
+test("deletes an account with everything that belongs to it", async () => {
+  await addSong("mine")
+  await addSong("of-bob", { userId: "bob" })
+  await db.doc("users/alice").set({ name: "Alice" })
+  expect((await api.account.$delete()).status).toBe(401)
+  expect((await api.account.$delete({}, as("alice"))).status).toBe(204)
+  for (const path of ["users/alice", "songs/mine", "songData/mine-data"]) {
+    expect((await db.doc(path).get()).exists).toBe(false)
+  }
+  expect((await db.doc("songs/of-bob").get()).exists).toBe(true)
+  expect(deletedAccounts).toEqual(["alice"])
+})
+
+test("only loads MIDI files from web addresses", async () => {
+  for (const url of ["file:///etc/passwd", "data:,x", "x"]) {
+    expect((await api.midi.$get({ query: { url } })).status).toBe(400)
+  }
 })
