@@ -1,5 +1,6 @@
-import type { FirebaseApp } from "firebase/app"
+import { type FirebaseApp, initializeApp } from "firebase/app"
 import {
+  type Auth,
   AuthErrorCodes,
   browserLocalPersistence,
   browserPopupRedirectResolver,
@@ -9,10 +10,12 @@ import {
   GoogleAuthProvider,
   indexedDBLocalPersistence,
   initializeAuth,
+  inMemoryPersistence,
   OAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
+  updateCurrentUser,
 } from "firebase/auth"
 
 export type SignInProvider = "google" | "github" | "apple"
@@ -85,15 +88,39 @@ export const createAuth = (app: FirebaseApp, emulatorURL: string | null) => {
     connectAuthEmulator(auth, emulatorURL)
   }
 
+  // The window can only open once a script of Google has loaded. Safari blocks
+  // it when that happens after the click, so the script has to load earlier.
+  // `auth` could load it, but then nobody is signed in until it has loaded, and
+  // every call of the API waits. So the window belongs to an app of its own.
+  let windowAuth: Auth | null = null
+  const getWindowAuth = () => {
+    if (windowAuth === null) {
+      windowAuth = initializeAuth(initializeApp(app.options, "sign-in"), {
+        persistence: inMemoryPersistence,
+        popupRedirectResolver: browserPopupRedirectResolver,
+      })
+      if (emulatorURL !== null) {
+        connectAuthEmulator(windowAuth, emulatorURL)
+      }
+    }
+    return windowAuth
+  }
+
   return {
+    /**
+     * Call it when the buttons to sign in appear, and enable them once it
+     * resolves
+     */
+    prepareSignIn: (): Promise<void> => getWindowAuth().authStateReady(),
+
     /** Has to be called right after a click, or the browser blocks the window */
     async signIn(provider: SignInProvider): Promise<Account> {
       try {
         const { user } = await signInWithPopup(
-          auth,
+          getWindowAuth(),
           createProvider(provider),
-          browserPopupRedirectResolver,
         )
+        await updateCurrentUser(auth, user)
         return toAccount(user)
       } catch (cause) {
         throw new SignInError(getReason(cause), { cause })
