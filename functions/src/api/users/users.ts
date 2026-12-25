@@ -1,3 +1,4 @@
+import type { Auth } from "firebase-admin/auth"
 import { type Firestore, Timestamp } from "firebase-admin/firestore"
 import { z } from "zod"
 
@@ -50,6 +51,31 @@ export const saveProfile = async (
   })
   await copyToSongs(db, id, user)
   return { id, name, bio }
+}
+
+/**
+ * Deletes everything that belongs to a person. The account goes last, so that
+ * this can be repeated when something before it failed.
+ */
+export const deleteUser = async (
+  db: Firestore,
+  auth: Pick<Auth, "deleteUser">,
+  id: string,
+) => {
+  const snapshots = await Promise.all(
+    ["songs", "songData"].map((name) =>
+      db.collection(name).where("userId", "==", id).select().get(),
+    ),
+  )
+  const refs = [
+    ...snapshots.flatMap(({ docs }) => docs.map(({ ref }) => ref)),
+    db.collection("users").doc(id),
+  ]
+  const writer = db.bulkWriter()
+  const deletions = Promise.all(refs.map((ref) => writer.delete(ref)))
+  await Promise.all([deletions, writer.close()])
+
+  await auth.deleteUser(id)
 }
 
 // Songs hold a copy of the profile of their author. syncUserToSongs does the

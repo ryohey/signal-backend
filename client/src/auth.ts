@@ -13,12 +13,23 @@ import {
   inMemoryPersistence,
   OAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signOut,
   updateCurrentUser,
 } from "firebase/auth"
 
 export type SignInProvider = "google" | "github" | "apple"
+
+/**
+ * What a provider hands out after someone signed in, as JSON. With it another
+ * app of the same person can sign in too.
+ */
+export interface Credential {
+  providerId: string
+  idToken?: string | undefined
+  accessToken?: string | undefined
+}
 
 /** The account someone signed in with. The name others see is in the profile. */
 export interface Account {
@@ -106,6 +117,15 @@ export const createAuth = (app: FirebaseApp, emulatorURL: string | null) => {
     return windowAuth
   }
 
+  /** The person closes it, or it closes itself after they signed in */
+  const openWindow = async (provider: SignInProvider) => {
+    try {
+      return await signInWithPopup(getWindowAuth(), createProvider(provider))
+    } catch (cause) {
+      throw new SignInError(getReason(cause), { cause })
+    }
+  }
+
   return {
     /**
      * Call it when the buttons to sign in appear, and enable them once it
@@ -115,12 +135,46 @@ export const createAuth = (app: FirebaseApp, emulatorURL: string | null) => {
 
     /** Has to be called right after a click, or the browser blocks the window */
     async signIn(provider: SignInProvider): Promise<Account> {
+      const { user } = await openWindow(provider)
       try {
-        const { user } = await signInWithPopup(
-          getWindowAuth(),
-          createProvider(provider),
-        )
         await updateCurrentUser(auth, user)
+      } catch (cause) {
+        throw new SignInError("unknown", { cause })
+      }
+      return toAccount(user)
+    },
+
+    /**
+     * Like signIn, but only returns the credential, for an app that can not open
+     * the window itself. Nobody is signed in on this page.
+     */
+    async requestCredential(provider: SignInProvider): Promise<Credential> {
+      const credential = OAuthProvider.credentialFromResult(
+        await openWindow(provider),
+      )
+      if (credential === null) {
+        throw new SignInError("unknown", {
+          cause: new Error("There is no credential in the result"),
+        })
+      }
+      const { providerId, idToken, accessToken } = credential
+      return { providerId, idToken, accessToken }
+    },
+
+    /** Signs in with what requestCredential returned somewhere else */
+    async signInWithCredential({
+      providerId,
+      idToken,
+      accessToken,
+    }: Credential): Promise<Account> {
+      try {
+        const { user } = await signInWithCredential(
+          auth,
+          new OAuthProvider(providerId).credential({
+            ...(idToken !== undefined && { idToken }),
+            ...(accessToken !== undefined && { accessToken }),
+          }),
+        )
         return toAccount(user)
       } catch (cause) {
         throw new SignInError(getReason(cause), { cause })
@@ -136,6 +190,12 @@ export const createAuth = (app: FirebaseApp, emulatorURL: string | null) => {
       onAuthStateChanged(auth, (user) =>
         callback(user === null ? null : toAccount(user)),
       ),
+
+    /** The account of the last visit is restored first */
+    async getAccount(): Promise<Account | null> {
+      await auth.authStateReady()
+      return auth.currentUser === null ? null : toAccount(auth.currentUser)
+    },
 
     async getIdToken(): Promise<string | null> {
       // The account of the last visit is restored first

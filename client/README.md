@@ -19,3 +19,5 @@ const res = await client.api.songs.$get({ query: {} })
 ```
 
 The ID token is sent with every call when someone is signed in.
+
+A desktop app can not open the window of a provider itself. A web page opens it with `auth.requestCredential`, hands the result to the app, and the app calls `auth.signInWithCredential`.

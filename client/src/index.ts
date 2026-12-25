@@ -5,6 +5,7 @@ import { createAuth } from "./auth.js"
 
 export {
   type Account,
+  type Credential,
   SignInError,
   type SignInErrorReason,
   type SignInProvider,
