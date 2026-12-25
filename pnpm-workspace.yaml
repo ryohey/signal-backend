@@ -1,0 +1,5 @@
+packages:
+  - functions
+  - client
+onlyBuiltDependencies:
+  - esbuild
