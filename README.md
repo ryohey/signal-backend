@@ -5,7 +5,7 @@ The backend of [signal](https://github.com/ryohey/signal) and [signal-community]
 ## Structure
 
 - `functions` - Cloud Functions. `functions/src/api` is one Hono app, deployed as the function `api`.
-- `client` - `@signal-app/client`, which apps use to sign in and to call the API. It hides Firebase from them.
+- `client` - `@signal-app/api`, which apps use to sign in and to call the API. It hides Firebase from them.
 - `firestore.rules`, `firestore.indexes.json` - The editor and older desktop versions still use Firestore directly, so the rules have to stay compatible with them.
 - `test` - Tests of the rules and of the functions in their emulator.
 
@@ -24,23 +24,16 @@ Needs Node 24 (`fnm use` or `nvm use`), pnpm, and Java 21 or later for the emula
 - `GET /songs?limit=&cursor=` - Published songs, newest first. `nextCursor` is null on the last page.
 - `GET /songs/:id` - One song. Private songs answer 404 to everyone but their owner.
 - `GET /songs/:id/midi` - The MIDI file of the song, with the same rule.
+- `POST /songs/:id/plays` - Counts a play of a published song.
+- `GET /users/:id` - Name and bio.
+- `GET /users/:id/songs?limit=&cursor=` - Published songs of one person, newest first. Someone who looks at their own list also gets the private songs, and the last changed song comes first.
+- `PUT /profile` - Saves name and bio of the person who signed in, and copies them to their songs.
 
 The Admin SDK is not limited by `firestore.rules`, so the API itself has to check who may see or change something. Released apps keep calling the API, so add to it and do not change or remove what is there.
 
 ## Client
 
-```ts
-const client = createClient({
-  firebaseConfig: { apiKey, authDomain, projectId },
-  // Only in development
-  emulatorHost: "localhost",
-})
-
-await client.auth.signIn("google")
-const res = await client.api.songs.$get({ query: {} })
-```
-
-The ID token is sent with every call when someone is signed in.
+See [client/README.md](client/README.md). To publish a new version to npm, raise the version in `client/package.json`, merge it, and run `pnpm --dir client publish` on `main` (`npm login` first).
 
 ## Deployment
 

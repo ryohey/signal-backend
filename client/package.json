@@ -1,6 +1,6 @@
 {
-  "name": "@signal-app/client",
-  "version": "0.0.1",
+  "name": "@signal-app/api",
+  "version": "0.1.0",
   "description": "Client of the backend of signal",
   "license": "MIT",
   "repository": {
@@ -23,6 +23,7 @@
   },
   "scripts": {
     "build": "tsdown",
+    "prepack": "tsdown",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

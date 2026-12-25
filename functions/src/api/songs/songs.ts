@@ -2,7 +2,9 @@ import {
   DocumentReference,
   type DocumentSnapshot,
   FieldPath,
+  FieldValue,
   type Firestore,
+  type Query,
 } from "firebase-admin/firestore"
 import { type Cursor, encodeCursor } from "./cursor.js"
 import { songDataSchema, songSchema } from "./schema.js"
@@ -44,17 +46,21 @@ const canRead = (
   viewerId: string | null,
 ) => isPublic === true || userId === viewerId
 
-export const listPublicSongs = async (
-  db: Firestore,
-  { limit, cursor }: { limit: number; cursor: Cursor | null },
+interface Page {
+  limit: number
+  cursor: Cursor | null
+}
+
+const listSongs = async (
+  songs: Query,
+  dateField: "publishedAt" | "updatedAt",
+  { limit, cursor }: Page,
 ) => {
-  let query = db
-    .collection("songs")
-    .where("isPublic", "==", true)
-    .orderBy("publishedAt", "desc")
+  let query = songs
+    .orderBy(dateField, "desc")
     .orderBy(FieldPath.documentId(), "desc")
   if (cursor !== null) {
-    query = query.startAfter(cursor.publishedAt, cursor.id)
+    query = query.startAfter(cursor.date, cursor.id)
   }
   // One more than asked for, to know whether there is a next page
   const { docs } = await query.limit(limit + 1).get()
@@ -65,9 +71,46 @@ export const listPublicSongs = async (
     songs: page.map(toSong).filter((song) => song !== null),
     nextCursor:
       docs.length > limit && last !== undefined
-        ? encodeCursor({ publishedAt: last.get("publishedAt"), id: last.id })
+        ? encodeCursor({ date: last.get(dateField), id: last.id })
         : null,
   }
+}
+
+const publicSongs = (db: Firestore) =>
+  db.collection("songs").where("isPublic", "==", true)
+
+export const listPublicSongs = (db: Firestore, page: Page) =>
+  listSongs(publicSongs(db), "publishedAt", page)
+
+/** Includes private songs when people look at their own */
+export const listSongsOfUser = (
+  db: Firestore,
+  userId: string,
+  viewerId: string | null,
+  page: Page,
+) =>
+  userId === viewerId
+    ? listSongs(
+        db.collection("songs").where("userId", "==", userId),
+        "updatedAt",
+        page,
+      )
+    : listSongs(
+        publicSongs(db).where("userId", "==", userId),
+        "publishedAt",
+        page,
+      )
+
+/** Returns false when there is no such published song */
+export const countPlay = async (db: Firestore, id: string) => {
+  const ref = db.collection("songs").doc(id)
+  return db.runTransaction(async (transaction) => {
+    if ((await transaction.get(ref)).get("isPublic") !== true) {
+      return false
+    }
+    transaction.update(ref, { playCount: FieldValue.increment(1) })
+    return true
+  })
 }
 
 export const getSong = async (

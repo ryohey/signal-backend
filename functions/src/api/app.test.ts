@@ -17,7 +17,7 @@ const app = createApp({
       if (uid === undefined) {
         throw new Error("Invalid token")
       }
-      return { uid } as DecodedIdToken
+      return { uid, name: `Account of ${uid}` } as unknown as DecodedIdToken
     },
   },
 })
@@ -64,6 +64,7 @@ const list = async (query: { limit?: string; cursor?: string } = {}) => {
 beforeEach(async () => {
   await db.recursiveDelete(db.collection("songs"))
   await db.recursiveDelete(db.collection("songData"))
+  await db.recursiveDelete(db.collection("users"))
 })
 
 afterAll(() => deleteApp(firebase))
@@ -160,4 +161,96 @@ test("rejects an invalid token, and an unknown song", async () => {
   expect(bad.status).toBe(401)
   const missing = await api.songs[":id"].$get({ param: { id: "missing" } })
   expect(missing.status).toBe(404)
+})
+
+test("counts plays of published songs only", async () => {
+  await addSong("song")
+  await addSong("private", { isPublic: false, playCount: 0 })
+  const play = (id: string) => api.songs[":id"].plays.$post({ param: { id } })
+  expect((await play("song")).status).toBe(204)
+  expect((await play("song")).status).toBe(204)
+  expect((await play("private")).status).toBe(404)
+  expect((await play("missing")).status).toBe(404)
+  expect((await db.doc("songs/song").get()).get("playCount")).toBe(2)
+  expect((await db.doc("songs/private").get()).get("playCount")).toBe(0)
+  expect((await db.doc("songs/missing").get()).exists).toBe(false)
+})
+
+test("lists the songs of one person, with private ones only for them", async () => {
+  const at = (ms: number) => Timestamp.fromMillis(ms)
+  await addSong("first", { publishedAt: at(1), updatedAt: at(9) })
+  await addSong("second", { publishedAt: at(2), updatedAt: at(8) })
+  await addSong("draft", {
+    isPublic: false,
+    publishedAt: null,
+    updatedAt: at(10),
+  })
+  await addSong("of-bob", { userId: "bob" })
+
+  const listOf = async (
+    query: { limit?: string; cursor?: string },
+    options?: ReturnType<typeof as>,
+  ) => {
+    const res = await api.users[":id"].songs.$get(
+      { param: { id: "alice" }, query },
+      options,
+    )
+    if (res.status !== 200) {
+      throw new Error(`Unexpected status ${res.status}`)
+    }
+    const { songs, nextCursor } = await res.json()
+    return { ids: songs.map((s) => s.id), nextCursor }
+  }
+  expect((await listOf({})).ids).toEqual(["second", "first"])
+  expect((await listOf({}, as("bob"))).ids).toEqual(["second", "first"])
+  const mine = await listOf({ limit: "2" }, as("alice"))
+  expect(mine.ids).toEqual(["draft", "first"])
+  const rest = await listOf({ cursor: mine.nextCursor ?? "" }, as("alice"))
+  expect(rest).toEqual({ ids: ["second"], nextCursor: null })
+})
+
+test("shows a profile, and the name of the account before there is one", async () => {
+  await db.doc("users/alice").set({ name: "Alice", bio: "Hi", secret: 1 })
+  const get = async (id: string, options?: ReturnType<typeof as>) => {
+    const res = await api.users[":id"].$get({ param: { id } }, options)
+    return [res.status, await res.json()]
+  }
+  expect(await get("alice")).toEqual([
+    200,
+    { id: "alice", name: "Alice", bio: "Hi" },
+  ])
+  expect((await get("bob"))[0]).toBe(404)
+  expect((await get("bob", as("alice")))[0]).toBe(404)
+  expect(await get("bob", as("bob"))).toEqual([
+    200,
+    { id: "bob", name: "Account of bob", bio: "" },
+  ])
+})
+
+test("saves the profile of the person who signed in, also in their songs", async () => {
+  await addSong("mine")
+  await addSong("of-bob", { userId: "bob", user: { name: "Bob" } })
+  const createdAt = Timestamp.fromMillis(5)
+  await db.doc("users/alice").set({ name: "Alice", bio: "", createdAt })
+
+  const json = { name: " Alice B. ", bio: "New" }
+  const res = await api.profile.$put({ json }, as("alice"))
+  expect(res.status).toBe(200)
+  const user = (await db.doc("users/alice").get()).data()
+  expect(user).toMatchObject({ name: "Alice B.", bio: "New", createdAt })
+  expect((await db.doc("songs/mine").get()).get("user")).toEqual(user)
+  expect((await db.doc("songs/of-bob").get()).get("user.name")).toBe("Bob")
+
+  // Someone without a profile
+  await api.profile.$put({ json }, as("carol"))
+  const carol = (await db.doc("users/carol").get()).data()
+  expect(carol?.createdAt).toEqual(carol?.updatedAt)
+})
+
+test("does not save a profile without an account or a name", async () => {
+  const json = { name: "Alice", bio: "" }
+  expect((await api.profile.$put({ json })).status).toBe(401)
+  const empty = { json: { name: "  ", bio: "" } }
+  expect((await api.profile.$put(empty, as("alice"))).status).toBe(400)
+  expect((await db.doc("users/alice").get()).exists).toBe(false)
 })
