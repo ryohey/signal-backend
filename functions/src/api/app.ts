@@ -6,6 +6,7 @@ import { cors } from "hono/cors"
 import { createMiddleware } from "hono/factory"
 import { HTTPException } from "hono/http-exception"
 import { z } from "zod"
+import { appConfig } from "./config.js"
 import { loadMidiFile, MAX_MIDI_BYTES } from "./midi/midi.js"
 import { decodeCursor } from "./songs/cursor.js"
 import {
@@ -189,6 +190,7 @@ export const createApp = ({ db, auth }: Services) =>
         ? c.body(null, 204)
         : c.json({ error: "Song not found" }, 404),
     )
+    .get("/config", (c) => c.json(appConfig, 200))
     // A MIDI file of another site
     .get("/midi", midiQuery, async (c) => {
       const { url } = c.req.valid("query")

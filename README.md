@@ -6,7 +6,7 @@ The backend of [signal](https://github.com/ryohey/signal) and [signal-community]
 
 - `functions` - Cloud Functions. `functions/src/api` is one Hono app, deployed as the function `api`.
 - `client` - `@signal-app/api`, which apps use to sign in and to call the API. It hides Firebase from them.
-- `firestore.rules`, `firestore.indexes.json` - The editor and older desktop versions still use Firestore directly, so the rules have to stay compatible with them.
+- `firestore.rules`, `firestore.indexes.json` - Older versions of the desktop app still use Firestore directly, so the rules have to stay compatible with them.
 - `test` - Tests of the rules and of the functions in their emulator.
 
 ## Development
@@ -24,10 +24,15 @@ Needs Node 24 (`fnm use` or `nvm use`), pnpm, and Java 21 or later for the emula
 - `GET /songs?limit=&cursor=` - Published songs, newest first. `nextCursor` is null on the last page.
 - `GET /songs/:id` - One song. Private songs answer 404 to everyone but their owner.
 - `GET /songs/:id/midi` - The MIDI file of the song, with the same rule.
+- `POST /songs`, `PUT /songs/:id` - Creates or saves a song of the person who signed in, from a form with `name` and `midi`.
+- `DELETE /songs/:id`, `POST /songs/:id/publish`, `POST /songs/:id/unpublish` - Only for the owner. Others get 404.
 - `POST /songs/:id/plays` - Counts a play of a published song.
 - `GET /users/:id` - Name and bio.
 - `GET /users/:id/songs?limit=&cursor=` - Published songs of one person, newest first. Someone who looks at their own list also gets the private songs, and the last changed song comes first.
 - `PUT /profile` - Saves name and bio of the person who signed in, and copies them to their songs.
+- `DELETE /account` - Deletes the account of the person who signed in, with everything that belongs to it.
+- `GET /midi?url=` - A MIDI file of another site.
+- `GET /config` - What apps load when they start, without waiting for it. For now only the oldest supported version of the desktop app. It is in `functions/src/api/config.ts`.
 
 The Admin SDK is not limited by `firestore.rules`, so the API itself has to check who may see or change something. Released apps keep calling the API, so add to it and do not change or remove what is there.
 

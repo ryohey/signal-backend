@@ -397,3 +397,8 @@ test("only loads MIDI files from web addresses", async () => {
     expect((await api.midi.$get({ query: { url } })).status).toBe(400)
   }
 })
+
+test("tells apps their settings, without an account", async () => {
+  const res = await api.config.$get()
+  expect((await res.json()).desktop.minimumVersion).toMatch(/^\d+\.\d+\.\d+$/)
+})
