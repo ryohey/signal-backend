@@ -2,6 +2,9 @@
   "name": "signal-backend",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=24 <25"
+  },
   "packageManager": "pnpm@10.34.5",
   "scripts": {
     "emulators": "pnpm build && concurrently --kill-others --names build,firebase \"pnpm --filter functions build --watch --preserveWatchOutput\" \"firebase emulators:start\"",

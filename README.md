@@ -11,7 +11,7 @@ The backend of [signal](https://github.com/ryohey/signal) and [signal-community]
 
 ## Development
 
-Needs Node 22 or later, pnpm, and Java 21 or later for the emulators.
+Needs Node 24 (`fnm use` or `nvm use`), pnpm, and Java 21 or later for the emulators.
 
 - `pnpm install`
 - `pnpm emulators` - Starts Auth (9099), Firestore (8080) and Functions (5001), and builds the functions again when they change. `pnpm dev` of the editor uses the same ports.
