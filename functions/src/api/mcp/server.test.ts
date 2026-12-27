@@ -85,8 +85,18 @@ test("lists tools with what the stores ask for", async () => {
     expect(title).toBeTruthy()
     expect(description).toBeTruthy()
     expect(annotations.readOnlyHint).toBeTypeOf("boolean")
-    expect(annotations.openWorldHint).toBe(false)
+    expect(annotations.openWorldHint).toBeTypeOf("boolean")
   }
+  // They can replace a song, which may be published
+  const replacing = tools.filter(
+    (t: {
+      annotations: { destructiveHint: boolean; openWorldHint: boolean }
+    }) => t.annotations.destructiveHint && t.annotations.openWorldHint,
+  )
+  expect(replacing.map((t: { name: string }) => t.name)).toEqual([
+    "edit_song",
+    "restore_song",
+  ])
 })
 
 test("the tools lead to the player, also with an address from before", async () => {

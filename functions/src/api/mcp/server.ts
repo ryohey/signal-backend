@@ -182,6 +182,18 @@ const WITH_OR_WITHOUT_ACCOUNT = {
   securitySchemes: [{ type: "noauth" }, OAUTH],
 }
 
+/**
+ * For tools that replace a song. The stores want both hints as soon as one use
+ * of a tool needs them: the version from before is gone after 30 days, and a
+ * change of a published song is public at once.
+ */
+const OVERWRITES = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: false,
+  openWorldHint: true,
+}
+
 /** Apps that call one of these without a token are asked to connect */
 export const TOOLS_WITH_ACCOUNT = ["list_songs", "restore_song"]
 
@@ -291,7 +303,7 @@ const createServer = (
     {
       title: "Edit a song",
       description:
-        "Changes the MIDI notes and events of a song, and shows the piano roll of the result with a player. A song in the account of the person is changed in place, and restore_song can undo that. Of any other song, a changed copy with its own song_id is made, and the original stays as it is. Takes several changes at once. They are applied in order, and an index or a tick counts as it is after the changes before it.",
+        "Changes the MIDI notes and events of a song, and shows the piano roll of the result with a player. A song in the account of the person is changed in place, and restore_song can undo that for 30 days. When the song is published, the change is public at once. Of any other song, a changed copy with its own song_id is made, and the original stays as it is. Takes several changes at once. They are applied in order, and an index or a tick counts as it is after the changes before it.",
       inputSchema: z.object({
         song_id: songIdSchema,
         edits: editsSchema,
@@ -303,12 +315,7 @@ const createServer = (
           ),
       }),
       outputSchema: summarySchema,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: false,
-        openWorldHint: false,
-      },
+      annotations: OVERWRITES,
       _meta: { ...playerMeta, ...WITH_OR_WITHOUT_ACCOUNT },
     },
     async ({ song_id, edits, if_updated_at }) => {
@@ -431,12 +438,7 @@ const createServer = (
           .describe("The previous_version from the answer of edit_song"),
       }),
       outputSchema: summarySchema,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: false,
-        openWorldHint: false,
-      },
+      annotations: OVERWRITES,
       _meta: { ...playerMeta, ...WITH_ACCOUNT },
     },
     async ({ song_id, version }) => {
