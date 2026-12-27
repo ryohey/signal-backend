@@ -5,6 +5,7 @@ The backend of [signal](https://github.com/ryohey/signal) and [signal-community]
 ## Structure
 
 - `functions` - Cloud Functions. `functions/src/api` is one Hono app, deployed as the function `api`.
+- `player` - The player that ChatGPT and Claude show in a conversation, see "Songs from AIs". It is built into one file, `functions/assets/player.html`.
 - `client` - `@signal-app/api`, which apps use to sign in and to call the API. It hides Firebase from them.
 - `firestore.rules`, `firestore.indexes.json` - Older versions of the desktop app still use Firestore directly, so the rules have to stay compatible with them.
 - `test` - Tests of the rules and of the functions in their emulator.
@@ -25,7 +26,7 @@ Needs Node 24 (`fnm use` or `nvm use`), pnpm, and Java 21 or later for the emula
   - `sort=popular` puts the most played songs first, and `sort=popular-month` the most played ones of the last 30 days, on a single page.
   - `tag=` lists the songs with a tag, newest first.
   - `q=` searches in the names of songs and authors and in tags, newest first. New names and tags are found after a day at most. `songs/search.ts` explains how it works.
-- `GET /songs/:id` - One song. Private songs answer 404 to everyone but their owner.
+- `GET /songs/:id` - One song. Private songs answer 404 to everyone but their owner. Songs that an AI made have no owner, and everyone who knows the ID gets them.
 - `GET /songs/:id/midi` - The MIDI file of the song, with the same rule.
 - `POST /songs`, `PUT /songs/:id` - Creates or saves a song of the person who signed in, from a form with `name` and `midi`.
 - `PUT /songs/:id/details` - Saves the `description` and the `tags` of a song, and answers with them as they were saved. Tags are changed to lower case. Only for the owner.
@@ -41,6 +42,8 @@ Needs Node 24 (`fnm use` or `nvm use`), pnpm, and Java 21 or later for the emula
 - `GET /sitemap` - The IDs of all published songs and of their authors, with the date of the last change, for the sitemap of the community pages. Up to ten minutes old.
 - `GET /config` - What apps load when they start, without waiting for it. For now only the oldest supported version of the desktop app. It is in `functions/src/api/config.ts`.
 
+- `/mcp` - The entrance for AIs, see "Songs from AIs".
+
 Only for administrators. Others get 403.
 
 - `GET /reports` - Reported songs that are still public, the one with the newest report first.
@@ -53,6 +56,22 @@ To make someone an administrator, open Firestore in the Firebase console and add
 To hear about reports, make a webhook in the settings of a private Discord channel, and save its address in the document as the string `discordWebhook`. The first report of a song posts there, and later ones only after a decision. Keep the address out of this repository, because everyone who has it can post to the channel. Without it nothing is sent.
 
 The Admin SDK is not limited by `firestore.rules`, so the API itself has to check who may see or change something. Released apps keep calling the API, so add to it and do not change or remove what is there.
+
+## Songs from AIs
+
+People can ask ChatGPT, Claude and others for a song, hear it in the conversation, and open it in the editor. They do not need an account of signal for that. The AI is the composer, and this repository is its instrument: a server of the [Model Context Protocol](https://modelcontextprotocol.io) at `/mcp`, with a player as an [MCP App](https://modelcontextprotocol.io/extensions/apps/overview). It is in `functions/src/api/mcp`.
+
+- `create_song` writes a whole song, `edit_song` changes a part of it, and `get_song` reads it.
+- Songs are JSON (`song.ts`). It has everything that a MIDI file can hold, with the names of the events in the editor. Notes are short arrays, `[tick, duration, noteNumber, velocity]`.
+- They are saved like all other songs, in `songs` and `songData`, but have no owner (`createSharedSong` in `songs/songs.ts`). Their `userId` is empty, so nobody can change, publish or delete them, and they are not in lists, the search or the sitemap. Who knows the ID can read them. Firestore deletes them 30 days after they were made, by a TTL policy on `expiresAt`. Songs of people do not have that field, so never add it to one.
+- Every edit makes a new song with its own ID. So a player in a conversation keeps playing the version that it showed, going back is only a matter of the ID, and two edits can not overwrite each other.
+- The AI can also read and edit the published songs of people, by their ID. The original stays as it is, because an edit makes a new song.
+- The button "Open in signal" leads to `/edit?song=<ID>`, like the button of the community pages. The editor opens it as a new song, because it does not belong to the person. Saving it there makes a song of their own, which is not deleted after 30 days.
+- The player synthesizes the sound itself, with the SoundFont that the editor starts with. It has no audio worklet and no WebAssembly, because hosts do not allow them everywhere.
+
+To try it without an AI, run `pnpm emulators` and `npx @modelcontextprotocol/inspector`, and connect to `http://127.0.0.1:5001/signal-9546d/us-central1/api/mcp` (Streamable HTTP).
+
+To try it in ChatGPT or Claude, they have to reach the emulators. Open a tunnel to port 5001, write its address to `functions/.env.local` as `PUBLIC_API_URL=https://<tunnel>/signal-9546d/us-central1/api`, start `pnpm emulators`, and add that address with `/mcp` at the end as a custom connector. Everyone who knows the address can call the functions while the tunnel is open.
 
 ## Client
 
@@ -67,5 +86,7 @@ A merge to `main` deploys the rules, the indexes and the functions, once the che
 To deploy from a computer, use `pnpm run deploy`. `pnpm deploy` is another command of pnpm.
 
 GitHub signs in to Google Cloud without a stored key (Workload Identity Federation). Only the `main` branch of this repository can use the service account. To set it up, an owner of the project runs `bash scripts/setup-deploy.sh` in [Cloud Shell](https://shell.cloud.google.com), and saves what it prints as the repository variable `GCP_WORKLOAD_IDENTITY_PROVIDER`. Without the variable nothing is deployed.
+
+The function `api` runs in 20 instances at most, so that nobody can run up a large bill by calling it all the time. Everything in it shares this limit.
 
 MIDI files of other sites (`midis`) are a cache. Firestore deletes those that nobody has used for 30 days, by the TTL policy in `firestore.indexes.json`.

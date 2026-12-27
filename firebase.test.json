@@ -5,7 +5,7 @@
   },
   "functions": {
     "source": "functions",
-    "predeploy": "pnpm --filter functions build",
+    "predeploy": "pnpm --filter player --filter functions build",
     "runtime": "nodejs22",
     "ignore": ["node_modules", "src", "*.log"]
   },

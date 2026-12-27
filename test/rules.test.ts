@@ -7,6 +7,7 @@ import {
 } from "@firebase/rules-unit-testing"
 import {
   collection,
+  deleteDoc,
   deleteField,
   doc,
   getDoc,
@@ -184,3 +185,34 @@ describe("reading a document", () => {
     await assertSucceeds(getDoc(doc(firestoreOf(null), "midis/a")))
   })
 })
+
+// Songs that an AI made. Only the function `api` writes and reads them.
+describe.each(["songs/shared", "songData/shared"])(
+  "%s without an owner",
+  (path) => {
+    const viewers = [null, "other"] as const
+
+    it("can not be read, changed, taken over or deleted", async () => {
+      await env.withSecurityRulesDisabled((context) =>
+        setDoc(doc(context.firestore(), path), { userId: "", createdAt: 1 }),
+      )
+      for (const viewer of viewers) {
+        const ref = doc(firestoreOf(viewer), path)
+        await assertFails(getDoc(ref))
+        await assertFails(updateDoc(ref, { isPublic: true }))
+        await assertFails(updateDoc(ref, { userId: "other" }))
+        await assertFails(setDoc(ref, { userId: "other", createdAt: 1 }))
+        await assertFails(deleteDoc(ref))
+      }
+    })
+
+    it("can not be made", async () => {
+      const [name = ""] = path.split("/")
+      for (const viewer of viewers) {
+        const songs = collection(firestoreOf(viewer), name)
+        await assertFails(setDoc(doc(songs), { userId: "", createdAt: 1 }))
+        await assertFails(getDocs(query(songs, where("userId", "==", ""))))
+      }
+    })
+  },
+)

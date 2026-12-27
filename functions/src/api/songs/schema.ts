@@ -6,6 +6,12 @@ import { z } from "zod"
 
 const timestamp = z.instanceof(Timestamp)
 
+/**
+ * The userId of songs that belong to nobody, see createSharedSong. It is no
+ * valid user ID, so nobody can be signed in with it.
+ */
+export const NO_OWNER = ""
+
 export const songSchema = z.object({
   name: z.string(),
   userId: z.string(),

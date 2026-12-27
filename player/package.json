@@ -1,0 +1,19 @@
+{
+  "name": "player",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/core": "2.6.0",
+    "@modelcontextprotocol/ext-apps": "2.2.0",
+    "@types/node": "^22.20.8",
+    "spessasynth_core": "4.4.16",
+    "vite": "8.4.6",
+    "vite-plugin-singlefile": "2.3.4",
+    "zod": "4.6.7"
+  }
+}

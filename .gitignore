@@ -4,3 +4,5 @@ dist
 *.log
 .env*
 gha-creds-*.json
+# Built from player
+functions/assets
