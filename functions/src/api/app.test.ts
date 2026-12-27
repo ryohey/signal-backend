@@ -14,6 +14,7 @@ const posts: { url: string; body: string }[] = []
 let postStatus = 204
 const app = createApp({
   db,
+  urls: { api: "https://api.test/api", editor: "https://signal.test/edit" },
   post: async (url, init) => {
     posts.push({ url: String(url), body: String(init?.body) })
     if (postStatus === 0) {

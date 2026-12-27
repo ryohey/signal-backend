@@ -1,5 +1,6 @@
 packages:
   - functions
   - client
+  - player
 onlyBuiltDependencies:
   - esbuild

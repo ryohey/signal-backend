@@ -8,6 +8,8 @@ import { HTTPException } from "hono/http-exception"
 import { z } from "zod"
 import { isAdmin } from "./admin/admins.js"
 import { appConfig } from "./config.js"
+import { createMcpRoutes } from "./mcp/route.js"
+import type { McpUrls } from "./mcp/server.js"
 import { loadMidiFile, MAX_MIDI_BYTES } from "./midi/midi.js"
 import {
   deleteReports,
@@ -48,6 +50,7 @@ export interface Services {
   auth: Pick<Auth, "verifyIdToken" | "deleteUser">
   /** Sends notices to Discord. Tests replace it. */
   post?: typeof fetch
+  urls: McpUrls
 }
 
 interface Viewer {
@@ -181,7 +184,7 @@ const midiQuery = zValidator(
 )
 
 // Routes are chained so that the client can infer them from AppType
-export const createApp = ({ db, auth, post = fetch }: Services) =>
+export const createApp = ({ db, auth, post = fetch, urls }: Services) =>
   new Hono()
     // People are recognized by a token and not by a cookie, so a page of another
     // origin gains nothing by calling this
@@ -362,6 +365,7 @@ export const createApp = ({ db, auth, post = fetch }: Services) =>
       await deleteUser(db, auth, c.var.viewer.id)
       return c.body(null, 204)
     })
+    .route("/", createMcpRoutes(db, urls))
 
 // Written as a function so that the declaration spells the routes out, without
 // the types of firebase-admin, which the client can not see

@@ -5,6 +5,7 @@ The backend of [signal](https://github.com/ryohey/signal) and [signal-community]
 ## Structure
 
 - `functions` - Cloud Functions. `functions/src/api` is one Hono app, deployed as the function `api`.
+- `player` - The player that ChatGPT and Claude show in a conversation, see "Songs from AIs". It is built into one file, `functions/assets/player.html`.
 - `client` - `@signal-app/api`, which apps use to sign in and to call the API. It hides Firebase from them.
 - `firestore.rules`, `firestore.indexes.json` - Older versions of the desktop app still use Firestore directly, so the rules have to stay compatible with them.
 - `test` - Tests of the rules and of the functions in their emulator.
@@ -41,6 +42,9 @@ Needs Node 24 (`fnm use` or `nvm use`), pnpm, and Java 21 or later for the emula
 - `GET /sitemap` - The IDs of all published songs and of their authors, with the date of the last change, for the sitemap of the community pages. Up to ten minutes old.
 - `GET /config` - What apps load when they start, without waiting for it. For now only the oldest supported version of the desktop app. It is in `functions/src/api/config.ts`.
 
+- `/mcp` - The entrance for AIs, see "Songs from AIs".
+- `GET /drafts/:id/:name.mid` - The MIDI file of a song that an AI made. Any name works.
+
 Only for administrators. Others get 403.
 
 - `GET /reports` - Reported songs that are still public, the one with the newest report first.
@@ -53,6 +57,20 @@ To make someone an administrator, open Firestore in the Firebase console and add
 To hear about reports, make a webhook in the settings of a private Discord channel, and save its address in the document as the string `discordWebhook`. The first report of a song posts there, and later ones only after a decision. Keep the address out of this repository, because everyone who has it can post to the channel. Without it nothing is sent.
 
 The Admin SDK is not limited by `firestore.rules`, so the API itself has to check who may see or change something. Released apps keep calling the API, so add to it and do not change or remove what is there.
+
+## Songs from AIs
+
+People can ask ChatGPT, Claude and others for a song, hear it in the conversation, and open it in the editor. They do not need an account of signal for that. The AI is the composer, and this repository is its instrument: a server of the [Model Context Protocol](https://modelcontextprotocol.io) at `/mcp`, with a player as an [MCP App](https://modelcontextprotocol.io/extensions/apps/overview). It is in `functions/src/api/mcp`.
+
+- `create_song` writes a whole song, `edit_song` changes a part of it, and `get_song` reads it.
+- Songs are JSON (`song.ts`). It has everything that a MIDI file can hold, with the names of the events in the editor. Notes are short arrays, `[tick, duration, noteNumber, velocity]`.
+- Songs are kept as drafts (`drafts`). A draft never changes: every edit makes a new one with its own ID. So a player in a conversation keeps playing the version that it showed, going back is only a matter of the ID, and two edits can not overwrite each other. Who knows the ID can read the draft. Firestore deletes drafts 30 days after they were made.
+- The button "Open in signal" leads to `/edit?open=<address of the MIDI file>`. The editor opens it as a new song, and saving it there makes it a song of the person who is signed in.
+- The player synthesizes the sound itself, with the SoundFont that the editor starts with. It has no audio worklet and no WebAssembly, because hosts do not allow them everywhere.
+
+To try it without an AI, run `pnpm emulators` and `npx @modelcontextprotocol/inspector`, and connect to `http://127.0.0.1:5001/signal-9546d/us-central1/api/mcp` (Streamable HTTP).
+
+To try it in ChatGPT or Claude, they have to reach the emulators. Open a tunnel to port 5001, write its address to `functions/.env.local` as `PUBLIC_API_URL=https://<tunnel>/signal-9546d/us-central1/api`, start `pnpm emulators`, and add that address with `/mcp` at the end as a custom connector. Everyone who knows the address can call the functions while the tunnel is open.
 
 ## Client
 
@@ -67,5 +85,7 @@ A merge to `main` deploys the rules, the indexes and the functions, once the che
 To deploy from a computer, use `pnpm run deploy`. `pnpm deploy` is another command of pnpm.
 
 GitHub signs in to Google Cloud without a stored key (Workload Identity Federation). Only the `main` branch of this repository can use the service account. To set it up, an owner of the project runs `bash scripts/setup-deploy.sh` in [Cloud Shell](https://shell.cloud.google.com), and saves what it prints as the repository variable `GCP_WORKLOAD_IDENTITY_PROVIDER`. Without the variable nothing is deployed.
+
+The function `api` runs in 20 instances at most, so that nobody can run up a large bill by calling it all the time. Everything in it shares this limit.
 
 MIDI files of other sites (`midis`) are a cache. Firestore deletes those that nobody has used for 30 days, by the TTL policy in `firestore.indexes.json`.

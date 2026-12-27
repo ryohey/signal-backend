@@ -1,0 +1,186 @@
+/* The colors of the host where it gives them, and those of the editor for the
+   rest. data-theme comes from the host too. */
+:root {
+  --text: var(--color-text-primary, hsl(228 20% 12%));
+  --muted: var(--color-text-secondary, hsl(223 12% 40%));
+  --line: var(--color-border-tertiary, hsl(223 16% 86%));
+  --sunken: var(--color-background-secondary, hsl(228 24% 96%));
+  --ring: var(--color-ring-info, hsl(230 80% 66%));
+  --primary: hsl(230 70% 55%);
+}
+
+:root[data-theme="dark"] {
+  --text: var(--color-text-primary, #ffffff);
+  --muted: var(--color-text-secondary, hsl(223 14% 68%));
+  --line: var(--color-border-tertiary, hsl(224 12% 26%));
+  --sunken: var(--color-background-secondary, hsl(228 10% 13%));
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+body {
+  background: transparent;
+  color: var(--text);
+  font: 14px / 1.4 var(--font-sans, system-ui, sans-serif);
+  -webkit-font-smoothing: antialiased;
+}
+
+#card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+}
+
+h1 {
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#detail {
+  min-height: 1.4em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+button {
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+#play {
+  display: grid;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--primary);
+  color: #ffffff;
+  place-items: center;
+}
+
+#play:not(:disabled):hover {
+  background: hsl(230 70% 50%);
+}
+
+#play svg {
+  width: 24px;
+  height: 24px;
+  fill: currentColor;
+}
+
+[data-status="playing"] :is(.icon-play, .icon-loading),
+[data-status="loading"] :is(.icon-play, .icon-pause),
+#card:not([data-status="playing"], [data-status="loading"])
+  :is(.icon-pause, .icon-loading) {
+  display: none;
+}
+
+#play .icon-loading {
+  fill: none;
+  stroke: currentColor;
+  stroke-dasharray: 30 21;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  animation: turn 0.9s linear infinite;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+#roll {
+  position: relative;
+  height: 168px;
+  overflow: hidden;
+  border-radius: var(--border-radius-md, 8px);
+  background: var(--sunken);
+  cursor: pointer;
+  /* Panning up and down scrolls the conversation */
+  touch-action: pan-y;
+}
+
+#roll canvas {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+}
+
+#notes {
+  opacity: 0.85;
+  transition: opacity 0.2s;
+}
+
+.started #notes {
+  opacity: 0.35;
+}
+
+#played,
+#playhead {
+  visibility: hidden;
+}
+
+#playhead {
+  position: absolute;
+  width: 1px;
+  background: var(--text);
+  inset-block: 0;
+}
+
+.started #played,
+.started #playhead {
+  visibility: visible;
+}
+
+#open {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: var(--border-radius-md, 8px);
+  background: transparent;
+  font-weight: 600;
+}
+
+#open:not(:disabled):hover {
+  background: var(--sunken);
+}
+
+button:focus-visible,
+#roll:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #play .icon-loading {
+    animation-duration: 3s;
+  }
+}
