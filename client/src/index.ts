@@ -2,6 +2,7 @@ import { initializeApp } from "firebase/app"
 import { hc } from "hono/client"
 import type { AppType } from "../../functions/src/api/app.js"
 import { createAuth } from "./auth.js"
+import { createSongWatcher } from "./watchSong.js"
 
 export {
   type Account,
@@ -25,9 +26,10 @@ export const createClient = ({
   emulatorHost,
 }: ClientOptions) => {
   const { projectId } = firebaseConfig
+  // With the default name, so that accounts from before are still signed in
+  const app = initializeApp(firebaseConfig)
   const { getIdToken, ...auth } = createAuth(
-    // With the default name, so that accounts from before are still signed in
-    initializeApp(firebaseConfig),
+    app,
     emulatorHost === undefined ? null : `http://${emulatorHost}:9099`,
   )
 
@@ -43,7 +45,7 @@ export const createClient = ({
     },
   )
 
-  return { api, auth }
+  return { api, auth, watchSong: createSongWatcher(app, emulatorHost) }
 }
 
 export type Client = ReturnType<typeof createClient>

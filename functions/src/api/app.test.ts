@@ -15,7 +15,12 @@ const posts: { url: string; body: string }[] = []
 let postStatus = 204
 const app = createApp({
   db,
-  urls: { api: "https://api.test/api", editor: "https://signal.test/edit" },
+  urls: {
+    api: "https://api.test/api",
+    editor: "https://signal.test/edit",
+    connect: "https://signal.test/connect",
+    issuer: "https://signal.test",
+  },
   post: async (url, init) => {
     posts.push({ url: String(url), body: String(init?.body) })
     if (postStatus === 0) {
@@ -35,6 +40,7 @@ const app = createApp({
     deleteUser: async (uid) => {
       deletedAccounts.push(uid)
     },
+    createCustomToken: async (uid) => `sign-in-${uid}`,
   },
 })
 const api = hc<AppType>("http://localhost", {
@@ -334,7 +340,7 @@ test("a new song is private, and can be saved again", async () => {
     { param, form: form("new name", changed) },
     as("alice"),
   )
-  expect(res.status).toBe(204)
+  expect(res.status).toBe(200)
   expect(await midiOf(id, "alice")).toEqual(changed)
   const after = (await db.doc(`songs/${id}`).get()).data()
   expect(after?.name).toBe("new name")
@@ -606,7 +612,7 @@ test("the owner can change and delete a hidden song, but not publish it", async 
 
   expect((await song.publish.$post({ param }, as("alice"))).status).toBe(403)
   const form = { name: "changed", midi: new File([midi], "song.mid") }
-  expect((await song.$put({ param, form }, as("alice"))).status).toBe(204)
+  expect((await song.$put({ param, form }, as("alice"))).status).toBe(200)
   expect((await list()).songs).toEqual([])
 
   // Taken back by the owner, so it stays private
@@ -880,7 +886,7 @@ const readDocuments = async (id: string) => {
 }
 
 test("only songs without an owner expire, together with their data", async () => {
-  const shared = await createSharedSong(db, { name: "shared", midi })
+  const { id: shared } = await createSharedSong(db, { name: "shared", midi })
   const { song, data } = await readDocuments(shared)
   expect(song?.userId).toBe("")
   const days = (song?.expiresAt.toMillis() - Date.now()) / (24 * 60 * 60 * 1000)
@@ -907,7 +913,7 @@ test("only songs without an owner expire, together with their data", async () =>
 
 test("nobody can change, publish or delete a song without an owner", async () => {
   await addAdmin()
-  const id = await createSharedSong(db, { name: "shared", midi })
+  const { id } = await createSharedSong(db, { name: "shared", midi })
   const before = await readDocuments(id)
   const param = { id }
   const form = { name: "taken", midi: new File([midi], "song.mid") }
@@ -954,7 +960,7 @@ test("a song without an owner is in no list", async () => {
 })
 
 test("a song without an owner outlives the accounts of people", async () => {
-  const id = await createSharedSong(db, { name: "shared", midi })
+  const { id } = await createSharedSong(db, { name: "shared", midi })
   await addSong("own", { userId: "bob" })
   expect((await api.account.$delete({}, as("bob"))).status).toBe(204)
   expect((await db.doc("songs/own").get()).exists).toBe(false)
@@ -1004,7 +1010,7 @@ test("private revisions survive manual saves without publishing drafts", async (
   ).toEqual(midi)
   expect(
     (await api.songs[":id"].$put({ param, form }, as("alice"))).status,
-  ).toBe(204)
+  ).toBe(200)
   expect((await list()).map((v) => v.label ?? v.name)).toEqual([
     "Draft",
     "Demo",

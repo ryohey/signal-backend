@@ -19,8 +19,16 @@ interface Revision {
 export const historyRef = (db: Firestore, userId: string, id: string) =>
   db.collection("users").doc(userId).collection("songHistories").doc(id)
 
+/** Older ones are deleted, unless the person gave them a name */
+export const KEPT_SAVES = 50
+
 type History = ReturnType<typeof historyRef>
 
+/** The MIDI file of a version */
+export const getVersionRef = (ref: History, version: string) =>
+  ref.collection("versions").doc(version)
+
+/** Returns the ID of the new version */
 export function appendRevision(
   writer: Transaction | WriteBatch,
   ref: History,
@@ -43,12 +51,13 @@ export function appendRevision(
     (entry) => entry.kind === kind && entry.label === null,
   )
   const expired =
-    kind === "auto" ? compactAutosaves(unnamed) : unnamed.slice(50)
+    kind === "auto" ? compactAutosaves(unnamed) : unnamed.slice(KEPT_SAVES)
   for (const entry of expired) {
     entries.splice(entries.indexOf(entry), 1)
     writer.delete(ref.collection("versions").doc(entry.id))
   }
   writer.create(file, { data: content.midi })
+  return file.id
 }
 
 export async function readHistory(tx: Transaction, ref: History) {

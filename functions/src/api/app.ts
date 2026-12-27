@@ -8,6 +8,14 @@ import { HTTPException } from "hono/http-exception"
 import { z } from "zod"
 import { isAdmin } from "./admin/admins.js"
 import { appConfig } from "./config.js"
+import { type ClientLoader, createClientLoader } from "./connections/clients.js"
+import { endConnection, listConnections } from "./connections/connections.js"
+import {
+  accessRequestSchema,
+  allowRequest,
+  createOAuthRoutes,
+  describeRequest,
+} from "./connections/oauth.js"
 import { createMcpRoutes } from "./mcp/route.js"
 import type { McpUrls } from "./mcp/server.js"
 import { loadMidiFile, MAX_MIDI_BYTES } from "./midi/midi.js"
@@ -17,6 +25,7 @@ import {
   reportSchema,
   reportSong,
 } from "./reports/reports.js"
+import { isReviewOpen, signInForReview } from "./review/review.js"
 import { decodeCursor } from "./songs/cursor.js"
 import { detailsSchema, saveDetails, tagSchema } from "./songs/details.js"
 import { searchPublicSongs } from "./songs/search.js"
@@ -53,10 +62,12 @@ import {
 
 export interface Services {
   db: Firestore
-  auth: Pick<Auth, "verifyIdToken" | "deleteUser">
+  auth: Pick<Auth, "verifyIdToken" | "deleteUser" | "createCustomToken">
   /** Sends notices to Discord. Tests replace it. */
   post?: typeof fetch
   urls: McpUrls
+  /** Loads what AI apps say about themselves. Tests replace it. */
+  loadClient?: ClientLoader
 }
 
 interface Viewer {
@@ -170,6 +181,8 @@ const songForm = zValidator(
   z.object({
     name: z.string().max(1000),
     midi: z.file(),
+    /** Only for PUT, see updateSong */
+    ifUpdatedAt: z.string().optional(),
     label: versionLabel.optional(),
   }),
   (result, c) =>
@@ -185,6 +198,31 @@ const readContent = async ({ name, midi }: { name: string; midi: File }) => {
   return { name, midi: await midi.bytes() }
 }
 
+const accessRequestQuery = zValidator(
+  "query",
+  accessRequestSchema,
+  (result, c) =>
+    result.success
+      ? undefined
+      : c.json({ error: z.prettifyError(result.error) }, 400),
+)
+
+const reviewSignInJson = zValidator(
+  "json",
+  z.object({ password: z.string().max(200) }),
+  (result, c) =>
+    result.success ? undefined : c.json({ error: "Wrong password" }, 403),
+)
+
+const accessRequestJson = zValidator(
+  "json",
+  accessRequestSchema,
+  (result, c) =>
+    result.success
+      ? undefined
+      : c.json({ error: z.prettifyError(result.error) }, 400),
+)
+
 const midiQuery = zValidator(
   "query",
   z.object({ url: z.url({ protocol: /^https?$/ }) }),
@@ -195,11 +233,23 @@ const midiQuery = zValidator(
 )
 
 // Routes are chained so that the client can infer them from AppType
-export const createApp = ({ db, auth, post = fetch, urls }: Services) =>
+export const createApp = ({
+  db,
+  auth,
+  post = fetch,
+  urls,
+  loadClient = createClientLoader(),
+}: Services) =>
   new Hono()
     // People are recognized by a token and not by a cookie, so a page of another
     // origin gains nothing by calling this
-    .use(cors({ origin: "*", maxAge: 86400 }))
+    .use(
+      cors({
+        origin: "*",
+        maxAge: 86400,
+        exposeHeaders: ["Song-Updated-At", "WWW-Authenticate"],
+      }),
+    )
     .use("/songs/*", async (c, next) => {
       if (/%2f/i.test(c.req.path)) return c.json({ error: "Invalid ID" }, 400)
       await next()
@@ -295,6 +345,8 @@ export const createApp = ({ db, auth, post = fetch, urls }: Services) =>
       }
       return c.body(new Uint8Array(content.midi), 200, {
         "Content-Type": "audio/midi",
+        // The version, for ifUpdatedAt
+        "Song-Updated-At": content.updatedAt,
       })
     })
     .post("/songs/:id/plays", async (c) =>
@@ -304,13 +356,25 @@ export const createApp = ({ db, auth, post = fetch, urls }: Services) =>
     )
     .post("/songs", signedIn(auth), songForm, async (c) => {
       const content = await readContent(c.req.valid("form"))
-      return c.json({ id: await createSong(db, c.var.viewer.id, content) }, 201)
+      return c.json(await createSong(db, c.var.viewer.id, content), 201)
     })
     .put("/songs/:id", signedIn(auth), songForm, async (c) => {
       const content = await readContent(c.req.valid("form"))
-      return (await updateSong(db, c.req.param("id"), c.var.viewer.id, content))
-        ? c.body(null, 204)
-        : c.json({ error: "Song not found" }, 404)
+      const saved = await updateSong(
+        db,
+        c.req.param("id"),
+        c.var.viewer.id,
+        content,
+        c.req.valid("form").ifUpdatedAt,
+      )
+      switch (saved) {
+        case false:
+          return c.json({ error: "Song not found" }, 404)
+        case "changed":
+          return c.json({ error: "The song was changed in the meantime" }, 409)
+        default:
+          return c.json(saved, 200)
+      }
     })
     .put("/songs/:id/details", signedIn(auth), detailsJson, async (c) => {
       const details = c.req.valid("json")
@@ -432,6 +496,48 @@ export const createApp = ({ db, auth, post = fetch, urls }: Services) =>
       await deleteUser(db, auth, c.var.viewer.id)
       return c.body(null, 204)
     })
+    // The AI apps that the person allowed to work with their songs
+    .get("/connections", signedIn(auth), async (c) =>
+      c.json({ connections: await listConnections(db, c.var.viewer.id) }, 200),
+    )
+    .delete("/connections/:id", signedIn(auth), async (c) =>
+      (await endConnection(db, c.req.param("id"), c.var.viewer.id))
+        ? c.body(null, 204)
+        : c.json({ error: "Connection not found" }, 404),
+    )
+    // For the page that asks the person
+    .get("/access-requests", accessRequestQuery, async (c) => {
+      const request = c.req.valid("query")
+      const description = await describeRequest(urls, loadClient, request)
+      return description === null
+        ? c.json({ error: "Unknown app" }, 400)
+        : c.json(
+            { ...description, hasReviewSignIn: await isReviewOpen(db) },
+            200,
+          )
+    })
+    .post("/access-requests", signedIn(auth), accessRequestJson, async (c) => {
+      const request = c.req.valid("json")
+      const url = await allowRequest(
+        db,
+        urls,
+        loadClient,
+        c.var.viewer.id,
+        request,
+      )
+      return url === null
+        ? c.json({ error: "Unknown app" }, 400)
+        : c.json({ url }, 201)
+    })
+    .post("/review-sign-in", reviewSignInJson, async (c) => {
+      const { password } = c.req.valid("json")
+      const token = await signInForReview(db, auth, password)
+      return token === null
+        ? c.json({ error: "Wrong password" }, 403)
+        : c.json({ token }, 201)
+    })
+    // Not in the types of the client, because only AI apps call them
+    .route("/", createOAuthRoutes(db, urls) as Hono)
     .route("/", createMcpRoutes(db, urls))
 
 // Written as a function so that the declaration spells the routes out, without

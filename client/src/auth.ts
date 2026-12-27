@@ -14,6 +14,7 @@ import {
   OAuthProvider,
   onAuthStateChanged,
   signInWithCredential,
+  signInWithCustomToken,
   signInWithPopup,
   signOut,
   updateCurrentUser,
@@ -182,6 +183,15 @@ export const createAuth = (app: FirebaseApp, emulatorURL: string | null) => {
           }),
         )
         return toAccount(user)
+      } catch (cause) {
+        throw new SignInError(getReason(cause), { cause })
+      }
+    },
+
+    /** Signs in with a token of the API, see /review-sign-in */
+    async signInWithToken(token: string): Promise<Account> {
+      try {
+        return toAccount((await signInWithCustomToken(auth, token)).user)
       } catch (cause) {
         throw new SignInError(getReason(cause), { cause })
       }

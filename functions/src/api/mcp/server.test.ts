@@ -10,7 +10,12 @@ const db = getFirestore(firebase)
 const app = createApp({
   db,
   auth: undefined as never,
-  urls: { api: "https://api.test/api", editor: "https://signal.test/edit" },
+  urls: {
+    api: "https://api.test/api",
+    editor: "https://signal.test/edit",
+    connect: "https://signal.test/connect",
+    issuer: "https://signal.test",
+  },
 })
 
 beforeEach(async () => {
@@ -73,13 +78,25 @@ test("lists tools with what the stores ask for", async () => {
     "create_song",
     "edit_song",
     "get_song",
+    "list_songs",
+    "restore_song",
   ])
   for (const { title, description, annotations } of tools) {
     expect(title).toBeTruthy()
     expect(description).toBeTruthy()
     expect(annotations.readOnlyHint).toBeTypeOf("boolean")
-    expect(annotations.openWorldHint).toBe(false)
+    expect(annotations.openWorldHint).toBeTypeOf("boolean")
   }
+  // They can replace a song, which may be published
+  const replacing = tools.filter(
+    (t: {
+      annotations: { destructiveHint: boolean; openWorldHint: boolean }
+    }) => t.annotations.destructiveHint && t.annotations.openWorldHint,
+  )
+  expect(replacing.map((t: { name: string }) => t.name)).toEqual([
+    "edit_song",
+    "restore_song",
+  ])
 })
 
 test("the tools lead to the player, also with an address from before", async () => {

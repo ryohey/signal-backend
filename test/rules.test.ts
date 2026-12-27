@@ -165,17 +165,21 @@ describe("reading a document", () => {
     }
   })
 
-  it.each(["admins/other", "reports/a_other"])(
-    "keeps %s to the API",
-    async (path) => {
-      await env.withSecurityRulesDisabled((context) =>
-        setDoc(doc(context.firestore(), path), { userId: "other" }),
-      )
-      const ref = doc(firestoreOf("other"), path)
-      await assertFails(getDoc(ref))
-      await assertFails(setDoc(ref, { userId: "other" }))
-    },
-  )
+  it.each([
+    "admins/other",
+    "reports/a_other",
+    "connections/a",
+    "oauthTokens/a",
+    "previews/a",
+    "settings/review",
+  ])("keeps %s to the API", async (path) => {
+    await env.withSecurityRulesDisabled((context) =>
+      setDoc(doc(context.firestore(), path), { userId: "other" }),
+    )
+    const ref = doc(firestoreOf("other"), path)
+    await assertFails(getDoc(ref))
+    await assertFails(setDoc(ref, { userId: "other" }))
+  })
 
   it("lets a new account look for its profile", async () => {
     await assertSucceeds(getDoc(doc(firestoreOf("other"), "users/other")))
