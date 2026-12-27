@@ -11,6 +11,7 @@ import {
 import { isAdmin } from "../admin/admins.js"
 import { type Cursor, encodeCursor } from "./cursor.js"
 import { songDataSchema, songSchema } from "./schema.js"
+import { appendRevision, historyRef, readHistory } from "./versions.js"
 
 export interface Song {
   id: string
@@ -250,8 +251,12 @@ export const createSong = async (
   const common = { userId, createdAt: now, updatedAt: now }
   const ref = db.collection("songs").doc()
   const dataRef = db.collection("songData").doc()
-  await db
-    .batch()
+  const batch = db.batch()
+  const history = historyRef(db, userId, ref.id)
+  const entries: Awaited<ReturnType<typeof readHistory>> = []
+  appendRevision(batch, history, entries, { name, midi }, "manual", null, now)
+  batch.create(history, { entries })
+  await batch
     .create(dataRef, { ...common, data: midi })
     .create(ref, { ...common, name, dataRef })
     .commit()
@@ -260,6 +265,8 @@ export const createSong = async (
 
 interface OwnSong {
   ref: DocumentReference
+  snapshot: DocumentSnapshot
+  data?: DocumentSnapshot
   /** null when the data is gone, or belongs to somebody else */
   dataRef: DocumentReference | null
   isHidden: boolean
@@ -279,13 +286,10 @@ const getOwnSong = async (
   }
   const isHidden = song.get("hiddenAt") != null
   const dataRef = getDataRef(song)
-  if (
-    dataRef === null ||
-    (await transaction.get(dataRef)).get("userId") !== userId
-  ) {
-    return { ref, dataRef: null, isHidden }
-  }
-  return { ref, dataRef, isHidden }
+  const data = dataRef ? await transaction.get(dataRef) : undefined
+  if (data?.get("userId") !== userId)
+    return { ref, isHidden, snapshot: song, dataRef: null }
+  return { ref, isHidden, snapshot: song, dataRef, data }
 }
 
 // The functions below return false when the song can not be changed, because
@@ -303,6 +307,34 @@ export const updateSong = (
       return false
     }
     const updatedAt = Timestamp.now()
+    const history = historyRef(db, userId, id)
+    const entries = await readHistory(transaction, history)
+    // Preserve the last save from editors predating version history.
+    if (
+      !entries.some((entry) => entry.kind === "manual") &&
+      song.data?.get("data") instanceof Uint8Array
+    ) {
+      appendRevision(
+        transaction,
+        history,
+        entries,
+        { name: song.snapshot.get("name"), midi: song.data.get("data") },
+        "manual",
+        null,
+        song.snapshot.get("updatedAt"),
+      )
+      entries.push(...entries.splice(0, 1))
+    }
+    appendRevision(
+      transaction,
+      history,
+      entries,
+      { name, midi },
+      "manual",
+      null,
+      updatedAt,
+    )
+    transaction.set(history, { entries })
     transaction.update(song.ref, { name, updatedAt })
     transaction.update(song.dataRef, { data: midi, updatedAt })
     return true
@@ -351,12 +383,12 @@ export const unpublishSong = (
     return true
   })
 
-export const deleteSong = (
+export const deleteSong = async (
   db: Firestore,
   id: string,
   userId: string,
-): Promise<boolean> =>
-  db.runTransaction(async (transaction) => {
+): Promise<boolean> => {
+  const deleted = await db.runTransaction(async (transaction) => {
     const song = await getOwnSong(db, transaction, id, userId)
     if (song === null) {
       return false
@@ -367,6 +399,10 @@ export const deleteSong = (
     }
     return true
   })
+
+  if (deleted) await db.recursiveDelete(historyRef(db, userId, id))
+  return deleted
+}
 
 // The two functions below are for administrators
 
