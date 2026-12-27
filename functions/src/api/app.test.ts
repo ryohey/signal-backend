@@ -103,6 +103,8 @@ const list = async (
 beforeEach(async () => {
   posts.length = 0
   postStatus = 204
+
+  deletedAccounts.length = 0
   await db.recursiveDelete(db.collection("songs"))
   await db.recursiveDelete(db.collection("songData"))
   await db.recursiveDelete(db.collection("users"))
@@ -958,3 +960,88 @@ test("a song without an owner outlives the accounts of people", async () => {
   expect((await db.doc("songs/own").get()).exists).toBe(false)
   expect((await readDocuments(id)).data).toBeDefined()
 })
+
+test("private revisions survive manual saves without publishing drafts", async () => {
+  await addSong("song")
+  const param = { id: "song" }
+  const route = api.songs[":id"].versions
+  const form = {
+    name: "Draft",
+    midi: new File([new Uint8Array([1, 2])], "draft.mid"),
+  }
+  expect((await route.$get({ param })).status).toBe(401)
+  expect((await route.$post({ param, form }, as("bob"))).status).toBe(404)
+  expect((await route.$post({ param, form }, as("alice"))).status).toBe(204)
+  expect((await route.$get({ param }, as("bob"))).status).toBe(404)
+  const list = async () => {
+    const res = await route.$get({ param }, as("alice"))
+    if (res.status !== 200) throw new Error("No history")
+    return (await res.json()).versions
+  }
+  const [draft] = await list()
+  if (!draft) throw new Error("No draft")
+  expect(draft.kind).toBe("auto")
+  const input = { param: { ...param, version: draft.id } }
+  const version = route[":version"]
+  expect((await version.$get(input, as("bob"))).status).toBe(404)
+  expect(
+    (await version.$put({ ...input, json: { label: "Demo" } }, as("bob")))
+      .status,
+  ).toBe(404)
+  expect(
+    (await version.$put({ ...input, json: { label: "Demo" } }, as("alice")))
+      .status,
+  ).toBe(204)
+  expect(
+    new Uint8Array(
+      await (await version.$get(input, as("alice"))).arrayBuffer(),
+    ),
+  ).toEqual(new Uint8Array([1, 2]))
+  expect(
+    new Uint8Array(
+      await (await api.songs[":id"].midi.$get({ param })).arrayBuffer(),
+    ),
+  ).toEqual(midi)
+  expect(
+    (await api.songs[":id"].$put({ param, form }, as("alice"))).status,
+  ).toBe(204)
+  expect((await list()).map((v) => v.label ?? v.name)).toEqual([
+    "Draft",
+    "Demo",
+    "song",
+  ])
+  expect((await api.songs[":id"].$delete({ param }, as("alice"))).status).toBe(
+    204,
+  )
+  expect(
+    (await db.collection("users/alice/songHistories/song/versions").get())
+      .empty,
+  ).toBe(true)
+})
+test("rotation keeps named drafts and account deletion removes their files", async () => {
+  await addSong("rotate")
+  const param = { id: "rotate" }
+  const route = api.songs[":id"].versions
+  const form = { name: "Test", midi: new File([midi], "version.mid") }
+  const owner = as("alice")
+  expect(
+    (await route.$post({ param, form: { ...form, label: "Keep" } }, owner))
+      .status,
+  ).toBe(204)
+  for (let i = 0; i < 31; i++) {
+    expect(
+      (await route.$post({ param, form: { ...form, name: String(i) } }, owner))
+        .status,
+    ).toBe(204)
+  }
+  const result = await route.$get({ param }, owner)
+  if (result.status !== 200) throw new Error("Missing history")
+  const { versions } = await result.json()
+  expect(versions).toHaveLength(26)
+  expect(versions.at(-1)?.label).toBe("Keep")
+  expect(versions.some((v) => v.name === "0")).toBe(false)
+  const files = db.collection("users/alice/songHistories/rotate/versions")
+  expect((await files.get()).size).toBe(26)
+  expect((await api.account.$delete({}, owner)).status).toBe(204)
+  expect((await files.get()).empty).toBe(true)
+}, 30000)
