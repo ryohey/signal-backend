@@ -1,26 +1,33 @@
 import { Timestamp } from "firebase-admin/firestore"
 
-/** Where the next page of a list ordered by a date starts */
+/** Where the next page of a list starts */
 export interface Cursor {
-  date: Timestamp
+  /** The date or the number that the list is ordered by */
+  value: Timestamp | number
   id: string
 }
 
-export const encodeCursor = ({ date, id }: Cursor) =>
-  Buffer.from(JSON.stringify([date.seconds, date.nanoseconds, id])).toString(
-    "base64url",
-  )
+export const encodeCursor = ({ value, id }: Cursor) =>
+  Buffer.from(
+    JSON.stringify(
+      typeof value === "number"
+        ? [value, id]
+        : [value.seconds, value.nanoseconds, id],
+    ),
+  ).toString("base64url")
 
-export const decodeCursor = (value: string): Cursor | null => {
+export const decodeCursor = (text: string): Cursor | null => {
   try {
-    const [seconds, nanoseconds, id] = JSON.parse(
-      Buffer.from(value, "base64url").toString(),
-    )
+    const values = JSON.parse(Buffer.from(text, "base64url").toString())
+    const id = values.pop()
     if (typeof id !== "string" || id === "" || id.includes("/")) {
       return null
     }
+    if (values.length === 1) {
+      return typeof values[0] === "number" ? { value: values[0], id } : null
+    }
     // Throws when the numbers are out of range
-    return { date: new Timestamp(seconds, nanoseconds), id }
+    return { value: new Timestamp(values[0], values[1]), id }
   } catch {
     return null
   }

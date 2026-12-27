@@ -12,6 +12,11 @@ service cloud.firestore {
         return request.resource.data.get("hiddenAt", null) == before
           && (before == null || request.resource.data.get("isPublic", false) != true);
       }
+      // The function `api` limits how long these are
+      function keepsDetails() {
+        return request.resource.data.get("description", null) == resource.data.get("description", null)
+          && request.resource.data.get("tags", null) == resource.data.get("tags", null);
+      }
       allow read: if request.auth != null && request.auth.uid == resource.data.userId;
       allow delete: if request.auth != null && request.auth.uid == resource.data.userId;
       allow update: if request.auth != null 
@@ -19,9 +24,11 @@ service cloud.firestore {
         && request.auth.uid == request.resource.data.userId 
         && request.resource.data.createdAt == resource.data.createdAt 
         && keepsHidden()
+        && keepsDetails()
         && (!request.resource.data.keys().hasAny(["playCount"]) || request.resource.data.playCount == resource.data.playCount);
       allow create: if request.auth != null 
         && request.auth.uid == request.resource.data.userId 
+        && !request.resource.data.keys().hasAny(["description", "tags"])
         && (!request.resource.data.keys().hasAny(["playCount"]) || request.resource.data.playCount == 0);
     }
     match /songData/{songDataId} {

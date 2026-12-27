@@ -18,6 +18,9 @@ export const songSchema = z.object({
   // Set while an administrator hides the song. firestore.rules keep the owner
   // from changing it.
   hiddenAt: timestamp.nullish(),
+  // Only saveDetails writes these, firestore.rules keep the owner from it
+  description: z.string().nullish(),
+  tags: z.array(z.string()).nullish(),
   // Copy of the profile of the author, added when the song is published
   user: z.object({ name: z.string() }).nullish(),
 })

@@ -22,6 +22,8 @@ export interface Song {
   /** An administrator took it down, so it is not public either */
   isHidden: boolean
   playCount: number
+  description: string
+  tags: string[]
   author: { id: string; name: string | null }
 }
 
@@ -41,6 +43,8 @@ const toSong = (doc: DocumentSnapshot): Song | null => {
     isPublic: song.isPublic === true,
     isHidden: song.hiddenAt != null,
     playCount: song.playCount ?? 0,
+    description: song.description ?? "",
+    tags: song.tags ?? [],
     author: { id: song.userId, name: song.user?.name ?? null },
   }
 }
@@ -52,21 +56,21 @@ const canRead = (
   viewerId: string | null,
 ) => isPublic === true || userId === viewerId
 
-interface Page {
+export interface Page {
   limit: number
   cursor: Cursor | null
 }
 
 const listSongs = async (
   songs: Query,
-  dateField: "publishedAt" | "updatedAt",
+  orderedBy: "publishedAt" | "updatedAt" | "playCount",
   { limit, cursor }: Page,
 ) => {
   let query = songs
-    .orderBy(dateField, "desc")
+    .orderBy(orderedBy, "desc")
     .orderBy(FieldPath.documentId(), "desc")
   if (cursor !== null) {
-    query = query.startAfter(cursor.date, cursor.id)
+    query = query.startAfter(cursor.value, cursor.id)
   }
   // One more than asked for, to know whether there is a next page
   const { docs } = await query.limit(limit + 1).get()
@@ -77,16 +81,52 @@ const listSongs = async (
     songs: page.map(toSong).filter((song) => song !== null),
     nextCursor:
       docs.length > limit && last !== undefined
-        ? encodeCursor({ date: last.get(dateField), id: last.id })
+        ? encodeCursor({ value: last.get(orderedBy), id: last.id })
         : null,
   }
 }
 
-const publicSongs = (db: Firestore) =>
+export const publicSongs = (db: Firestore) =>
   db.collection("songs").where("isPublic", "==", true)
 
 export const listPublicSongs = (db: Firestore, page: Page) =>
   listSongs(publicSongs(db), "publishedAt", page)
+
+export const listSongsWithTag = (db: Firestore, tag: string, page: Page) =>
+  listSongs(
+    publicSongs(db).where("tags", "array-contains", tag),
+    "publishedAt",
+    page,
+  )
+
+/** Leaves out songs that nobody has played, because they have no play count */
+export const listPopularSongs = (db: Firestore, page: Page) =>
+  listSongs(publicSongs(db), "playCount", page)
+
+const MONTH_MS = 30 * 24 * 60 * 60 * 1000
+/** Far more than people publish in a month. Limits what a request costs. */
+const MAX_SONGS_OF_MONTH = 500
+
+/** The most played songs of those published in the last 30 days, on one page */
+export const listPopularSongsOfMonth = async (
+  db: Firestore,
+  { limit }: Pick<Page, "limit">,
+) => {
+  const { docs } = await publicSongs(db)
+    .where("publishedAt", ">", Timestamp.fromMillis(Date.now() - MONTH_MS))
+    .orderBy("publishedAt", "desc")
+    .limit(MAX_SONGS_OF_MONTH)
+    .get()
+  return {
+    songs: docs
+      .map(toSong)
+      .filter((song) => song !== null)
+      // Newer songs stay first among those with the same count
+      .sort((a, b) => b.playCount - a.playCount)
+      .slice(0, limit),
+    nextCursor: null,
+  }
+}
 
 /** Includes private songs when people look at their own */
 export const listSongsOfUser = (
