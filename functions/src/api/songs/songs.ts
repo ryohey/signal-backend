@@ -8,6 +8,7 @@ import {
   Timestamp,
   type Transaction,
 } from "firebase-admin/firestore"
+import { isAdmin } from "../admin/admins.js"
 import { type Cursor, encodeCursor } from "./cursor.js"
 import { songDataSchema, songSchema } from "./schema.js"
 
@@ -18,6 +19,8 @@ export interface Song {
   updatedAt: string
   publishedAt: string | null
   isPublic: boolean
+  /** An administrator took it down, so it is not public either */
+  isHidden: boolean
   playCount: number
   author: { id: string; name: string | null }
 }
@@ -36,6 +39,7 @@ const toSong = (doc: DocumentSnapshot): Song | null => {
     updatedAt: song.updatedAt.toDate().toISOString(),
     publishedAt: song.publishedAt?.toDate().toISOString() ?? null,
     isPublic: song.isPublic === true,
+    isHidden: song.hiddenAt != null,
     playCount: song.playCount ?? 0,
     author: { id: song.userId, name: song.user?.name ?? null },
   }
@@ -125,13 +129,31 @@ export const getSong = async (
     return null
   }
   const song = toSong(doc)
-  if (
-    song === null ||
-    !canRead({ isPublic: song.isPublic, userId: song.author.id }, viewerId)
-  ) {
+  if (song === null) {
     return null
   }
-  return song
+  const { isPublic, isHidden, author } = song
+  return canRead({ isPublic, userId: author.id }, viewerId) ||
+    (isHidden && (await isAdmin(db, viewerId)))
+    ? song
+    : null
+}
+
+/** Leaves out songs that do not exist. Only for those who may see all of them. */
+export const getSongs = async (
+  db: Firestore,
+  ids: string[],
+): Promise<Song[]> => {
+  if (ids.length === 0) {
+    return []
+  }
+  const docs = await db.getAll(
+    ...ids.map((id) => db.collection("songs").doc(id)),
+  )
+  return docs
+    .filter((doc) => doc.exists)
+    .map(toSong)
+    .filter((song) => song !== null)
 }
 
 // Editors that use Firestore directly write dataRef themselves, so it can point
@@ -151,7 +173,14 @@ export const getSongMidi = async (
 ): Promise<Uint8Array | null> => {
   const doc = await db.collection("songs").doc(id).get()
   const song = songSchema.safeParse(doc.data())
-  if (!song.success || !canRead(song.data, viewerId)) {
+  if (!song.success) {
+    return null
+  }
+  const { userId, hiddenAt } = song.data
+  // Administrators see what the owner sees of a song they hid
+  const readerId =
+    hiddenAt != null && (await isAdmin(db, viewerId)) ? userId : viewerId
+  if (!canRead(song.data, readerId)) {
     return null
   }
 
@@ -161,7 +190,7 @@ export const getSongMidi = async (
     return null
   }
   const data = songDataSchema.safeParse((await dataRef.get()).data())
-  if (!data.success || !canRead(data.data, viewerId)) {
+  if (!data.success || !canRead(data.data, readerId)) {
     return null
   }
   return data.data.data
@@ -193,6 +222,7 @@ interface OwnSong {
   ref: DocumentReference
   /** null when the data is gone, or belongs to somebody else */
   dataRef: DocumentReference | null
+  isHidden: boolean
 }
 
 /** Returns null when there is no such song, or it belongs to somebody else */
@@ -207,14 +237,15 @@ const getOwnSong = async (
   if (song.get("userId") !== userId) {
     return null
   }
+  const isHidden = song.get("hiddenAt") != null
   const dataRef = getDataRef(song)
   if (
     dataRef === null ||
     (await transaction.get(dataRef)).get("userId") !== userId
   ) {
-    return { ref, dataRef: null }
+    return { ref, dataRef: null, isHidden }
   }
-  return { ref, dataRef }
+  return { ref, dataRef, isHidden }
 }
 
 // The functions below return false when the song can not be changed, because
@@ -241,11 +272,14 @@ export const publishSong = (
   db: Firestore,
   id: string,
   author: { id: string; name: string },
-): Promise<boolean> =>
+): Promise<boolean | "hidden"> =>
   db.runTransaction(async (transaction) => {
     const song = await getOwnSong(db, transaction, id, author.id)
     if (song === null || song.dataRef === null) {
       return false
+    }
+    if (song.isHidden) {
+      return "hidden"
     }
     const now = Timestamp.now()
     const userRef = db.collection("users").doc(author.id)
@@ -290,6 +324,55 @@ export const deleteSong = (
     transaction.delete(song.ref)
     if (song.dataRef !== null) {
       transaction.delete(song.dataRef)
+    }
+    return true
+  })
+
+// The two functions below are for administrators
+
+/** Returns false when there is no such published song */
+export const hideSong = (db: Firestore, id: string): Promise<boolean> =>
+  db.runTransaction(async (transaction) => {
+    const doc = await transaction.get(db.collection("songs").doc(id))
+    if (doc.get("hiddenAt") != null) {
+      return true
+    }
+    if (doc.get("isPublic") !== true) {
+      return false
+    }
+    const song = await getOwnSong(db, transaction, id, doc.get("userId"))
+    if (song === null) {
+      return false
+    }
+    // publishedAt stays, so that unhideSong knows that it was published
+    transaction.update(song.ref, {
+      isPublic: false,
+      hiddenAt: Timestamp.now(),
+    })
+    if (song.dataRef !== null) {
+      transaction.update(song.dataRef, { isPublic: false })
+    }
+    return true
+  })
+
+/**
+ * Makes the song public again, unless its owner took it back in the meantime.
+ * Returns false when there is no such hidden song.
+ */
+export const unhideSong = (db: Firestore, id: string): Promise<boolean> =>
+  db.runTransaction(async (transaction) => {
+    const doc = await transaction.get(db.collection("songs").doc(id))
+    if (doc.get("hiddenAt") == null) {
+      return false
+    }
+    const song = await getOwnSong(db, transaction, id, doc.get("userId"))
+    if (song === null) {
+      return false
+    }
+    const isPublic = doc.get("publishedAt") != null && song.dataRef !== null
+    transaction.update(song.ref, { isPublic, hiddenAt: FieldValue.delete() })
+    if (song.dataRef !== null) {
+      transaction.update(song.dataRef, { isPublic })
     }
     return true
   })

@@ -15,6 +15,9 @@ export const songSchema = z.object({
   publishedAt: timestamp.nullish(),
   isPublic: z.boolean().nullish(),
   playCount: z.number().nullish(),
+  // Set while an administrator hides the song. firestore.rules keep the owner
+  // from changing it.
+  hiddenAt: timestamp.nullish(),
   // Copy of the profile of the author, added when the song is published
   user: z.object({ name: z.string() }).nullish(),
 })

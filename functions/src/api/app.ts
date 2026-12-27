@@ -6,8 +6,15 @@ import { cors } from "hono/cors"
 import { createMiddleware } from "hono/factory"
 import { HTTPException } from "hono/http-exception"
 import { z } from "zod"
+import { isAdmin } from "./admin/admins.js"
 import { appConfig } from "./config.js"
 import { loadMidiFile, MAX_MIDI_BYTES } from "./midi/midi.js"
+import {
+  deleteReports,
+  listReportedSongs,
+  reportSchema,
+  reportSong,
+} from "./reports/reports.js"
 import { decodeCursor } from "./songs/cursor.js"
 import {
   countPlay,
@@ -15,9 +22,11 @@ import {
   deleteSong,
   getSong,
   getSongMidi,
+  hideSong,
   listPublicSongs,
   listSongsOfUser,
   publishSong,
+  unhideSong,
   unpublishSong,
   updateSong,
 } from "./songs/songs.js"
@@ -31,6 +40,8 @@ import {
 export interface Services {
   db: Firestore
   auth: Pick<Auth, "verifyIdToken" | "deleteUser">
+  /** Sends notices to Discord. Tests replace it. */
+  post?: typeof fetch
 }
 
 interface Viewer {
@@ -75,6 +86,15 @@ const signedIn = (auth: Services["auth"]) =>
     await next()
   })
 
+/** After signedIn, for routes that only administrators may use */
+const admin = (db: Firestore) =>
+  createMiddleware<{ Variables: { viewer: Viewer } }>(async (c, next) => {
+    if (!(await isAdmin(db, c.var.viewer.id))) {
+      throw new HTTPException(403, { message: "Only for administrators" })
+    }
+    await next()
+  })
+
 const listQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(30),
   cursor: z
@@ -97,6 +117,12 @@ const listQuery = zValidator("query", listQuerySchema, (result, c) =>
 )
 
 const profileJson = zValidator("json", profileSchema, (result, c) =>
+  result.success
+    ? undefined
+    : c.json({ error: z.prettifyError(result.error) }, 400),
+)
+
+const reportJson = zValidator("json", reportSchema, (result, c) =>
   result.success
     ? undefined
     : c.json({ error: z.prettifyError(result.error) }, 400),
@@ -128,7 +154,7 @@ const midiQuery = zValidator(
 )
 
 // Routes are chained so that the client can infer them from AppType
-export const createApp = ({ db, auth }: Services) =>
+export const createApp = ({ db, auth, post = fetch }: Services) =>
   new Hono()
     // People are recognized by a token and not by a cookie, so a page of another
     // origin gains nothing by calling this
@@ -175,20 +201,64 @@ export const createApp = ({ db, auth }: Services) =>
         ? c.body(null, 204)
         : c.json({ error: "Song not found" }, 404)
     })
-    .delete("/songs/:id", signedIn(auth), async (c) =>
-      (await deleteSong(db, c.req.param("id"), c.var.viewer.id))
-        ? c.body(null, 204)
-        : c.json({ error: "Song not found" }, 404),
-    )
-    .post("/songs/:id/publish", signedIn(auth), async (c) =>
-      (await publishSong(db, c.req.param("id"), c.var.viewer))
-        ? c.body(null, 204)
-        : c.json({ error: "Song not found" }, 404),
-    )
+    .delete("/songs/:id", signedIn(auth), async (c) => {
+      const id = c.req.param("id")
+      if (!(await deleteSong(db, id, c.var.viewer.id))) {
+        return c.json({ error: "Song not found" }, 404)
+      }
+      await deleteReports(db, id)
+      return c.body(null, 204)
+    })
+    .post("/songs/:id/publish", signedIn(auth), async (c) => {
+      switch (await publishSong(db, c.req.param("id"), c.var.viewer)) {
+        case true:
+          return c.body(null, 204)
+        case false:
+          return c.json({ error: "Song not found" }, 404)
+        case "hidden":
+          return c.json(
+            { error: "This song was taken down and can not be published" },
+            403,
+          )
+      }
+    })
     .post("/songs/:id/unpublish", signedIn(auth), async (c) =>
       (await unpublishSong(db, c.req.param("id"), c.var.viewer.id))
         ? c.body(null, 204)
         : c.json({ error: "Song not found" }, 404),
+    )
+    // Needs an account, so that nobody can fill the list with reports
+    .post("/songs/:id/reports", signedIn(auth), reportJson, async (c) =>
+      (await reportSong(
+        db,
+        c.req.param("id"),
+        c.var.viewer.id,
+        c.req.valid("json"),
+        post,
+      ))
+        ? c.body(null, 204)
+        : c.json({ error: "Song not found" }, 404),
+    )
+    // Nothing is wrong with the song
+    .delete("/songs/:id/reports", signedIn(auth), admin(db), async (c) => {
+      await deleteReports(db, c.req.param("id"))
+      return c.body(null, 204)
+    })
+    .post("/songs/:id/hide", signedIn(auth), admin(db), async (c) => {
+      const id = c.req.param("id")
+      if (!(await hideSong(db, id))) {
+        return c.json({ error: "Song not found" }, 404)
+      }
+      await deleteReports(db, id)
+      return c.body(null, 204)
+    })
+    .post("/songs/:id/unhide", signedIn(auth), admin(db), async (c) =>
+      (await unhideSong(db, c.req.param("id")))
+        ? c.body(null, 204)
+        : c.json({ error: "Song not found" }, 404),
+    )
+    .get("/reports", signedIn(auth), admin(db), async (c) =>
+      c.json({ songs: await listReportedSongs(db) }, 200),
     )
     .get("/config", (c) => c.json(appConfig, 200))
     // A MIDI file of another site
@@ -230,6 +300,9 @@ export const createApp = ({ db, auth }: Services) =>
     })
     .put("/profile", signedIn(auth), profileJson, async (c) =>
       c.json(await saveProfile(db, c.var.viewer.id, c.req.valid("json")), 200),
+    )
+    .get("/account", signedIn(auth), async (c) =>
+      c.json({ isAdmin: await isAdmin(db, c.var.viewer.id) }, 200),
     )
     .delete("/account", signedIn(auth), async (c) => {
       await deleteUser(db, auth, c.var.viewer.id)

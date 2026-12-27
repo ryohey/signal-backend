@@ -7,6 +7,7 @@ import {
 } from "@firebase/rules-unit-testing"
 import {
   collection,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -81,6 +82,21 @@ describe("songs", () => {
     await assertSucceeds(update("owner", { isPublic: true }))
   })
 
+  it("does not let the owner publish a hidden song", async () => {
+    const hidden = { isPublic: false, hiddenAt: 5 }
+    await assertSucceeds(update("owner", { name: "x" }, hidden))
+    await assertSucceeds(update("owner", { isPublic: false }, hidden))
+    for (const change of [
+      { isPublic: true },
+      { hiddenAt: null },
+      { hiddenAt: deleteField() },
+      { hiddenAt: null, isPublic: true },
+    ]) {
+      await assertFails(update("owner", change, hidden))
+    }
+    await assertFails(update("owner", { hiddenAt: 5 }))
+  })
+
   it("lists only the songs of the person who asks", async () => {
     await update("owner", { name: "x" })
     const songsOf = (viewer: Viewer, userId: string) =>
@@ -122,6 +138,18 @@ describe("reading a document", () => {
       await assertFails(getDoc(doc(firestoreOf(viewer), path)))
     }
   })
+
+  it.each(["admins/other", "reports/a_other"])(
+    "keeps %s to the API",
+    async (path) => {
+      await env.withSecurityRulesDisabled((context) =>
+        setDoc(doc(context.firestore(), path), { userId: "other" }),
+      )
+      const ref = doc(firestoreOf("other"), path)
+      await assertFails(getDoc(ref))
+      await assertFails(setDoc(ref, { userId: "other" }))
+    },
+  )
 
   it("lets a new account look for its profile", async () => {
     await assertSucceeds(getDoc(doc(firestoreOf("other"), "users/other")))

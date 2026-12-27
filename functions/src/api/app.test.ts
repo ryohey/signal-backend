@@ -9,8 +9,17 @@ import { type AppType, createApp } from "./app.js"
 const firebase = initializeApp({ projectId: "demo-signal" })
 const db = getFirestore(firebase)
 const deletedAccounts: string[] = []
+const posts: { url: string; body: string }[] = []
+let postStatus = 204
 const app = createApp({
   db,
+  post: async (url, init) => {
+    posts.push({ url: String(url), body: String(init?.body) })
+    if (postStatus === 0) {
+      throw new Error("No connection")
+    }
+    return new Response(null, { status: postStatus })
+  },
   // The token of a person is "token-" and their ID
   auth: {
     verifyIdToken: async (token) => {
@@ -57,6 +66,27 @@ const addSong = async (
   })
 }
 
+const addAdmin = () => db.doc("admins/admin").set({})
+
+const report = (
+  id: string,
+  userId: string,
+  json: { reason: "copyright" | "spam"; comment?: string } = {
+    reason: "copyright",
+  },
+) => api.songs[":id"].reports.$post({ param: { id }, json }, as(userId))
+
+const listReports = async () => {
+  const res = await api.reports.$get({}, as("admin"))
+  if (res.status !== 200) {
+    throw new Error(`Unexpected status ${res.status}`)
+  }
+  return (await res.json()).songs.map(({ song, reports }) => ({
+    id: song.id,
+    reports: reports.map(({ reason, comment }) => `${reason}: ${comment}`),
+  }))
+}
+
 const list = async (query: { limit?: string; cursor?: string } = {}) => {
   const res = await api.songs.$get({ query })
   if (res.status !== 200) {
@@ -66,9 +96,13 @@ const list = async (query: { limit?: string; cursor?: string } = {}) => {
 }
 
 beforeEach(async () => {
+  posts.length = 0
+  postStatus = 204
   await db.recursiveDelete(db.collection("songs"))
   await db.recursiveDelete(db.collection("songData"))
   await db.recursiveDelete(db.collection("users"))
+  await db.recursiveDelete(db.collection("reports"))
+  await db.recursiveDelete(db.collection("admins"))
 })
 
 afterAll(() => deleteApp(firebase))
@@ -88,6 +122,7 @@ test("lists published songs, newest first", async () => {
     updatedAt: "1970-01-01T00:00:02.000Z",
     publishedAt: "1970-01-01T00:00:00.002Z",
     isPublic: true,
+    isHidden: false,
     playCount: 5,
     author: { id: "alice", name: "Alice" },
   })
@@ -383,9 +418,15 @@ test("deletes an account with everything that belongs to it", async () => {
   await addSong("mine")
   await addSong("of-bob", { userId: "bob" })
   await db.doc("users/alice").set({ name: "Alice" })
+  await report("of-bob", "alice")
   expect((await api.account.$delete()).status).toBe(401)
   expect((await api.account.$delete({}, as("alice"))).status).toBe(204)
-  for (const path of ["users/alice", "songs/mine", "songData/mine-data"]) {
+  for (const path of [
+    "users/alice",
+    "songs/mine",
+    "songData/mine-data",
+    "reports/of-bob_alice",
+  ]) {
     expect((await db.doc(path).get()).exists).toBe(false)
   }
   expect((await db.doc("songs/of-bob").get()).exists).toBe(true)
@@ -401,4 +442,180 @@ test("only loads MIDI files from web addresses", async () => {
 test("tells apps their settings, without an account", async () => {
   const res = await api.config.$get()
   expect((await res.json()).desktop.minimumVersion).toMatch(/^\d+\.\d+\.\d+$/)
+})
+
+test("tells who is an administrator", async () => {
+  await addAdmin()
+  const isAdmin = async (userId: string) =>
+    (await api.account.$get({}, as(userId))).json()
+  expect(await isAdmin("admin")).toEqual({ isAdmin: true })
+  expect(await isAdmin("alice")).toEqual({ isAdmin: false })
+  expect((await api.account.$get()).status).toBe(401)
+})
+
+test("collects one report per person and song", async () => {
+  await addAdmin()
+  await addSong("a")
+  await addSong("b")
+  await addSong("private", { isPublic: false, publishedAt: null })
+
+  const param = { id: "a" }
+  const json = { reason: "copyright" } as const
+  expect((await api.songs[":id"].reports.$post({ param, json })).status).toBe(
+    401,
+  )
+  expect((await report("private", "bob")).status).toBe(404)
+  expect((await report("unknown", "bob")).status).toBe(404)
+  expect((await report("a", "bob")).status).toBe(204)
+  expect((await report("b", "bob")).status).toBe(204)
+  expect((await report("a", "carol", { reason: "spam" })).status).toBe(204)
+  const changed = { reason: "copyright", comment: " Mine " } as const
+  expect((await report("a", "bob", changed)).status).toBe(204)
+
+  expect(await listReports()).toEqual([
+    { id: "a", reports: ["copyright: Mine", "spam: "] },
+    { id: "b", reports: ["copyright: "] },
+  ])
+})
+
+const discordWebhook = "https://discord.com/api/webhooks/1/token"
+
+test("tells administrators about the first report of a song", async () => {
+  await db.doc("admins/admin").set({ discordWebhook })
+  await db.doc("admins/without").set({})
+  await db.doc("admins/wrong").set({ discordWebhook: "https://example.com/" })
+  await addSong("a", { name: "[x](https://example.com) @everyone" })
+
+  await report("a", "bob", { reason: "copyright", comment: "**Mine**" })
+  expect(posts.map(({ url }) => url)).toEqual([discordWebhook])
+  const { embeds, allowed_mentions } = JSON.parse(posts[0]?.body ?? "")
+  expect(allowed_mentions).toEqual({ parse: [] })
+  expect(embeds[0].url).toBe("https://signalmidi.app/songs/a")
+  expect(embeds[0].description).toContain("Someone else's music")
+  expect(embeds[0].description).toContain("\\*\\*Mine\\*\\*")
+  expect(embeds[0].description).not.toContain("[x](")
+  expect(posts[0]?.body).not.toContain("bob")
+
+  // More reports of the same song wait in the list
+  await report("a", "bob")
+  await report("a", "carol")
+  expect(posts).toHaveLength(1)
+
+  // After a decision it starts over
+  const param = { id: "a" }
+  await api.songs[":id"].reports.$delete({ param }, as("admin"))
+  await report("a", "carol")
+  expect(posts).toHaveLength(2)
+})
+
+test.each([0, 404, 500])(
+  "keeps a report when the notice fails with %d",
+  async (status) => {
+    postStatus = status
+    await db.doc("admins/admin").set({ discordWebhook })
+    await addSong("a")
+    expect((await report("a", "bob")).status).toBe(204)
+    expect(posts).toHaveLength(1)
+    expect(await listReports()).toHaveLength(1)
+  },
+)
+
+test("does not take a report without a known reason", async () => {
+  await addSong("a")
+  const res = await app.request("/songs/a/reports", {
+    method: "POST",
+    headers: { ...as("bob").headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ reason: "nonsense" }),
+  })
+  expect(res.status).toBe(400)
+})
+
+test("only administrators see reports and hide songs", async () => {
+  await addAdmin()
+  await addSong("a")
+  await report("a", "bob")
+  const param = { id: "a" }
+  const song = api.songs[":id"]
+  // Also not the owner
+  for (const [options, status] of [
+    [undefined, 401],
+    [as("alice"), 403],
+    [as("bob"), 403],
+  ] as const) {
+    expect((await api.reports.$get({}, options)).status).toBe(status)
+    expect((await song.reports.$delete({ param }, options)).status).toBe(status)
+    expect((await song.hide.$post({ param }, options)).status).toBe(status)
+    expect((await song.unhide.$post({ param }, options)).status).toBe(status)
+  }
+  expect((await list()).songs).toHaveLength(1)
+  expect(await listReports()).toHaveLength(1)
+
+  expect((await song.reports.$delete({ param }, as("admin"))).status).toBe(204)
+  expect(await listReports()).toEqual([])
+  expect((await list()).songs).toHaveLength(1)
+})
+
+test("a hidden song is gone for others until it is shown again", async () => {
+  await addAdmin()
+  await addSong("a")
+  await report("a", "bob")
+  const param = { id: "a" }
+  const song = api.songs[":id"]
+  expect((await song.hide.$post({ param }, as("admin"))).status).toBe(204)
+
+  expect((await list()).songs).toEqual([])
+  expect(await listReports()).toEqual([])
+  expect((await song.plays.$post({ param })).status).toBe(404)
+  for (const route of [song, song.midi]) {
+    expect((await route.$get({ param })).status).toBe(404)
+    expect((await route.$get({ param }, as("bob"))).status).toBe(404)
+    expect((await route.$get({ param }, as("alice"))).status).toBe(200)
+    expect((await route.$get({ param }, as("admin"))).status).toBe(200)
+  }
+  expect(await (await song.$get({ param }, as("alice"))).json()).toMatchObject({
+    isPublic: false,
+    isHidden: true,
+  })
+  // Twice does no harm
+  expect((await song.hide.$post({ param }, as("admin"))).status).toBe(204)
+
+  expect((await song.unhide.$post({ param }, as("admin"))).status).toBe(204)
+  expect((await list()).songs).toMatchObject([
+    { id: "a", isHidden: false, publishedAt: "1970-01-01T00:00:03.000Z" },
+  ])
+  expect((await song.midi.$get({ param })).status).toBe(200)
+  expect((await song.unhide.$post({ param }, as("admin"))).status).toBe(404)
+})
+
+test("the owner can change and delete a hidden song, but not publish it", async () => {
+  await addAdmin()
+  await addSong("a")
+  const param = { id: "a" }
+  const song = api.songs[":id"]
+  await song.hide.$post({ param }, as("admin"))
+
+  expect((await song.publish.$post({ param }, as("alice"))).status).toBe(403)
+  const form = { name: "changed", midi: new File([midi], "song.mid") }
+  expect((await song.$put({ param, form }, as("alice"))).status).toBe(204)
+  expect((await list()).songs).toEqual([])
+
+  // Taken back by the owner, so it stays private
+  expect((await song.unpublish.$post({ param }, as("alice"))).status).toBe(204)
+  expect((await song.unhide.$post({ param }, as("admin"))).status).toBe(204)
+  expect((await list()).songs).toEqual([])
+  expect((await song.publish.$post({ param }, as("alice"))).status).toBe(204)
+  expect((await list()).songs).toHaveLength(1)
+
+  await song.hide.$post({ param }, as("admin"))
+  expect((await song.$delete({ param }, as("alice"))).status).toBe(204)
+})
+
+test("administrators can not open or hide songs that are just private", async () => {
+  await addAdmin()
+  await addSong("a", { isPublic: false, publishedAt: null })
+  const param = { id: "a" }
+  const song = api.songs[":id"]
+  expect((await song.$get({ param }, as("admin"))).status).toBe(404)
+  expect((await song.midi.$get({ param }, as("admin"))).status).toBe(404)
+  expect((await song.hide.$post({ param }, as("admin"))).status).toBe(404)
 })
