@@ -22,6 +22,8 @@ Needs Node 24 (`fnm use` or `nvm use`), pnpm, and Java 21 or later for the emula
 ## API
 
 - `GET /songs?limit=&cursor=` - Published songs, newest first. `nextCursor` is null on the last page.
+  - `sort=popular` puts the most played songs first, and `sort=popular-month` the most played ones of the last 30 days, on a single page.
+  - `q=` searches in the names of songs and authors, newest first. New names are found after a day at most. `songs/search.ts` explains how it works.
 - `GET /songs/:id` - One song. Private songs answer 404 to everyone but their owner.
 - `GET /songs/:id/midi` - The MIDI file of the song, with the same rule.
 - `POST /songs`, `PUT /songs/:id` - Creates or saves a song of the person who signed in, from a form with `name` and `midi`.

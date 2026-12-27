@@ -87,7 +87,9 @@ const listReports = async () => {
   }))
 }
 
-const list = async (query: { limit?: string; cursor?: string } = {}) => {
+const list = async (
+  query: Parameters<typeof api.songs.$get>[0]["query"] = {},
+) => {
   const res = await api.songs.$get({ query })
   if (res.status !== 200) {
     throw new Error(`Unexpected status ${res.status}`)
@@ -103,6 +105,7 @@ beforeEach(async () => {
   await db.recursiveDelete(db.collection("users"))
   await db.recursiveDelete(db.collection("reports"))
   await db.recursiveDelete(db.collection("admins"))
+  await db.recursiveDelete(db.collection("searchIndex"))
 })
 
 afterAll(() => deleteApp(firebase))
@@ -618,4 +621,132 @@ test("administrators can not open or hide songs that are just private", async ()
   expect((await song.$get({ param }, as("admin"))).status).toBe(404)
   expect((await song.midi.$get({ param }, as("admin"))).status).toBe(404)
   expect((await song.hide.$post({ param }, as("admin"))).status).toBe(404)
+})
+
+const listIds = async (query: Parameters<typeof list>[0]) =>
+  (await list(query)).songs.map(({ id }) => id)
+
+const listAllIds = async (query: Parameters<typeof list>[0]) => {
+  const ids: string[] = []
+  let cursor: string | null = null
+  do {
+    const page = await list({ ...query, ...(cursor && { cursor }) })
+    ids.push(...page.songs.map(({ id }) => id))
+    cursor = page.nextCursor
+  } while (cursor !== null)
+  return ids
+}
+
+test("lists the most played songs first", async () => {
+  await addSong("few", { playCount: 1 })
+  await addSong("many-a", { playCount: 9 })
+  await addSong("many-b", { playCount: 9 })
+  await addSong("some", { playCount: 5 })
+  await addSong("never-played")
+  await addSong("private", { playCount: 99, isPublic: false })
+
+  expect(await listAllIds({ sort: "popular", limit: "2" })).toEqual([
+    "many-b",
+    "many-a",
+    "some",
+    "few",
+  ])
+})
+
+test("lists the most played songs of the last 30 days", async () => {
+  const daysAgo = (days: number) => ({
+    publishedAt: Timestamp.fromMillis(Date.now() - days * 24 * 3600 * 1000),
+  })
+  await addSong("old", { playCount: 50, ...daysAgo(31) })
+  await addSong("few", { playCount: 1, ...daysAgo(1) })
+  await addSong("many", { playCount: 9, ...daysAgo(29) })
+  await addSong("never-played", daysAgo(2))
+  await addSong("private", {
+    playCount: 99,
+    isPublic: false,
+    ...daysAgo(1),
+  })
+
+  expect(await listIds({ sort: "popular-month" })).toEqual([
+    "many",
+    "few",
+    "never-played",
+  ])
+  expect(await listIds({ sort: "popular-month", limit: "1" })).toEqual(["many"])
+})
+
+test("finds songs by words in their name or the name of the author", async () => {
+  await addSong("a", { name: "Rondo for CASIO", user: { name: "Bob" } })
+  await addSong("b", { name: "Ｃａｓｉｏ demo" })
+  await addSong("c", { name: "朝の散歩" })
+
+  expect(await listIds({ q: "casio" })).toEqual(["b", "a"])
+  expect(await listIds({ q: " bob  rondo " })).toEqual(["a"])
+  expect(await listIds({ q: "散歩" })).toEqual(["c"])
+  expect(await listIds({ q: "alice casio" })).toEqual(["b"])
+  expect(await listIds({ q: "waltz" })).toEqual([])
+  expect(await listIds({ q: "  " })).toEqual(["c", "b", "a"])
+})
+
+test("pages through the results of a search", async () => {
+  for (const id of ["a", "b", "c", "d", "e"]) {
+    await addSong(id, { name: "Etude" })
+  }
+  await addSong("x")
+  expect(await listAllIds({ q: "etude", limit: "2" })).toEqual([
+    "e",
+    "d",
+    "c",
+    "b",
+    "a",
+  ])
+})
+
+test("a search finds songs that were published after the last one", async () => {
+  await addSong("a", { name: "Etude 1" })
+  expect(await listIds({ q: "etude" })).toEqual(["a"])
+
+  await addSong("b", { name: "Etude 2", publishedAt: Timestamp.now() })
+  expect(await listIds({ q: "etude" })).toEqual(["b", "a"])
+
+  // Published again
+  await db.doc("songs/a").update({ publishedAt: Timestamp.now() })
+  expect(await listIds({ q: "etude" })).toEqual(["a", "b"])
+})
+
+test("a search and the popular songs leave out what is no longer public", async () => {
+  await addAdmin()
+  for (const id of ["hidden", "private", "deleted", "public"]) {
+    await addSong(id, {
+      name: `Etude ${id}`,
+      playCount: 1,
+      publishedAt: Timestamp.now(),
+    })
+  }
+  expect(await listIds({ q: "etude" })).toHaveLength(4)
+
+  const param = (id: string) => ({ param: { id } })
+  await api.songs[":id"].hide.$post(param("hidden"), as("admin"))
+  await api.songs[":id"].unpublish.$post(param("private"), as("alice"))
+  await api.songs[":id"].$delete(param("deleted"), as("alice"))
+
+  expect(await listIds({ q: "etude" })).toEqual(["public"])
+  expect(await listIds({ sort: "popular" })).toEqual(["public"])
+  expect(await listIds({ sort: "popular-month" })).toEqual(["public"])
+})
+
+test("a search learns new names once its index is a day old", async () => {
+  await addSong("a", { name: "Etude" })
+  expect(await listIds({ q: "etude" })).toEqual(["a"])
+  await db.doc("songs/a").update({ name: "Waltz" })
+  expect(await listIds({ q: "waltz" })).toEqual([])
+
+  const dayAgo = Timestamp.fromMillis(Date.now() - 24 * 3600 * 1000)
+  await db.doc("searchIndex/songs").update({ createdAt: dayAgo })
+  expect(await listIds({ q: "waltz" })).toEqual(["a"])
+})
+
+test("rejects an unknown order", async () => {
+  const res = await app.request("/songs?sort=loudest")
+  expect(res.status).toBe(400)
 })
