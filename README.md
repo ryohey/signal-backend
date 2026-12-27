@@ -45,6 +45,8 @@ Only for administrators. Others get 403.
 
 To make someone an administrator, open Firestore in the Firebase console and add a document to the collection `admins`. Its ID is the user ID of the person, which Authentication shows, and it needs no fields. Delete the document to take the right back.
 
+To hear about reports, make a webhook in the settings of a private Discord channel, and save its address in the document as the string `discordWebhook`. The first report of a song posts there, and later ones only after a decision. Keep the address out of this repository, because everyone who has it can post to the channel. Without it nothing is sent.
+
 The Admin SDK is not limited by `firestore.rules`, so the API itself has to check who may see or change something. Released apps keep calling the API, so add to it and do not change or remove what is there.
 
 ## Client

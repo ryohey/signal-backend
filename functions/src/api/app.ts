@@ -40,6 +40,8 @@ import {
 export interface Services {
   db: Firestore
   auth: Pick<Auth, "verifyIdToken" | "deleteUser">
+  /** Sends notices to Discord. Tests replace it. */
+  post?: typeof fetch
 }
 
 interface Viewer {
@@ -152,7 +154,7 @@ const midiQuery = zValidator(
 )
 
 // Routes are chained so that the client can infer them from AppType
-export const createApp = ({ db, auth }: Services) =>
+export const createApp = ({ db, auth, post = fetch }: Services) =>
   new Hono()
     // People are recognized by a token and not by a cookie, so a page of another
     // origin gains nothing by calling this
@@ -232,6 +234,7 @@ export const createApp = ({ db, auth }: Services) =>
         c.req.param("id"),
         c.var.viewer.id,
         c.req.valid("json"),
+        post,
       ))
         ? c.body(null, 204)
         : c.json({ error: "Song not found" }, 404),

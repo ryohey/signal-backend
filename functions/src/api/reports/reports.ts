@@ -1,6 +1,7 @@
 import { type Firestore, Timestamp } from "firebase-admin/firestore"
 import { z } from "zod"
 import { getSongs, type Song } from "../songs/songs.js"
+import { notifyAdmins } from "./notifyAdmins.js"
 
 export const REPORT_REASONS = [
   "copyright",
@@ -8,6 +9,8 @@ export const REPORT_REASONS = [
   "spam",
   "other",
 ] as const
+
+export type ReportReason = (typeof REPORT_REASONS)[number]
 
 export const reportSchema = z.object({
   reason: z.enum(REPORT_REASONS),
@@ -21,7 +24,7 @@ const storedSchema = reportSchema.extend({
 })
 
 export interface Report {
-  reason: (typeof REPORT_REASONS)[number]
+  reason: ReportReason
   comment: string
   createdAt: string
 }
@@ -40,16 +43,25 @@ export const reportSong = async (
   songId: string,
   userId: string,
   report: z.output<typeof reportSchema>,
+  post: typeof fetch,
 ): Promise<boolean> => {
-  const song = await db.collection("songs").doc(songId).get()
-  if (song.get("isPublic") !== true) {
+  const [song] = await getSongs(db, [songId])
+  if (song === undefined || !song.isPublic) {
     return false
   }
+  const reports = db.collection("reports")
+  const earlier = await reports.where("songId", "==", songId).limit(1).get()
   // One per person and song, so the same person can not fill the list
-  await db
-    .collection("reports")
+  await reports
     .doc(`${songId}_${userId}`)
     .set({ ...report, songId, userId, createdAt: Timestamp.now() })
+  // Once per song until there is a decision, which deletes its reports
+  if (earlier.empty) {
+    await notifyAdmins(db, post, {
+      song: { id: songId, name: song.name, authorName: song.author.name },
+      ...report,
+    })
+  }
   return true
 }
 

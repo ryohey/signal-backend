@@ -9,8 +9,17 @@ import { type AppType, createApp } from "./app.js"
 const firebase = initializeApp({ projectId: "demo-signal" })
 const db = getFirestore(firebase)
 const deletedAccounts: string[] = []
+const posts: { url: string; body: string }[] = []
+let postStatus = 204
 const app = createApp({
   db,
+  post: async (url, init) => {
+    posts.push({ url: String(url), body: String(init?.body) })
+    if (postStatus === 0) {
+      throw new Error("No connection")
+    }
+    return new Response(null, { status: postStatus })
+  },
   // The token of a person is "token-" and their ID
   auth: {
     verifyIdToken: async (token) => {
@@ -87,6 +96,8 @@ const list = async (query: { limit?: string; cursor?: string } = {}) => {
 }
 
 beforeEach(async () => {
+  posts.length = 0
+  postStatus = 204
   await db.recursiveDelete(db.collection("songs"))
   await db.recursiveDelete(db.collection("songData"))
   await db.recursiveDelete(db.collection("users"))
@@ -466,6 +477,48 @@ test("collects one report per person and song", async () => {
     { id: "b", reports: ["copyright: "] },
   ])
 })
+
+const discordWebhook = "https://discord.com/api/webhooks/1/token"
+
+test("tells administrators about the first report of a song", async () => {
+  await db.doc("admins/admin").set({ discordWebhook })
+  await db.doc("admins/without").set({})
+  await db.doc("admins/wrong").set({ discordWebhook: "https://example.com/" })
+  await addSong("a", { name: "[x](https://example.com) @everyone" })
+
+  await report("a", "bob", { reason: "copyright", comment: "**Mine**" })
+  expect(posts.map(({ url }) => url)).toEqual([discordWebhook])
+  const { embeds, allowed_mentions } = JSON.parse(posts[0]?.body ?? "")
+  expect(allowed_mentions).toEqual({ parse: [] })
+  expect(embeds[0].url).toBe("https://signalmidi.app/songs/a")
+  expect(embeds[0].description).toContain("Someone else's music")
+  expect(embeds[0].description).toContain("\\*\\*Mine\\*\\*")
+  expect(embeds[0].description).not.toContain("[x](")
+  expect(posts[0]?.body).not.toContain("bob")
+
+  // More reports of the same song wait in the list
+  await report("a", "bob")
+  await report("a", "carol")
+  expect(posts).toHaveLength(1)
+
+  // After a decision it starts over
+  const param = { id: "a" }
+  await api.songs[":id"].reports.$delete({ param }, as("admin"))
+  await report("a", "carol")
+  expect(posts).toHaveLength(2)
+})
+
+test.each([0, 404, 500])(
+  "keeps a report when the notice fails with %d",
+  async (status) => {
+    postStatus = status
+    await db.doc("admins/admin").set({ discordWebhook })
+    await addSong("a")
+    expect((await report("a", "bob")).status).toBe(204)
+    expect(posts).toHaveLength(1)
+    expect(await listReports()).toHaveLength(1)
+  },
+)
 
 test("does not take a report without a known reason", async () => {
   await addSong("a")
