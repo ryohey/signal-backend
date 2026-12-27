@@ -38,6 +38,7 @@ Needs Node 24 (`fnm use` or `nvm use`), pnpm, and Java 21 or later for the emula
 - `GET /account` - Whether the person who signed in is an administrator.
 - `DELETE /account` - Deletes the account of the person who signed in, with everything that belongs to it.
 - `GET /midi?url=` - A MIDI file of another site.
+- `GET /sitemap` - The IDs of all published songs and of their authors, with the date of the last change, for the sitemap of the community pages. Up to ten minutes old.
 - `GET /config` - What apps load when they start, without waiting for it. For now only the oldest supported version of the desktop app. It is in `functions/src/api/config.ts`.
 
 Only for administrators. Others get 403.

@@ -4,6 +4,7 @@ import { getFirestore, Timestamp } from "firebase-admin/firestore"
 import { hc } from "hono/client"
 import { afterAll, beforeEach, expect, test } from "vitest"
 import { type AppType, createApp } from "./app.js"
+import { createSitemapLoader } from "./songs/sitemap.js"
 
 // Runs against the Firestore emulator, see the test script
 const firebase = initializeApp({ projectId: "demo-signal" })
@@ -829,4 +830,40 @@ test("lists and finds public songs by tag", async () => {
 
   expect(await listAllIds({ tag: "Casio", limit: "1" })).toEqual(["b", "a"])
   expect(await listIds({ q: "piano casio" })).toEqual(["a"])
+})
+
+test("lists the public songs and their authors for search engines", async () => {
+  await addAdmin()
+  await addSong("old", { publishedAt: Timestamp.fromMillis(3000) })
+  await addSong("edited", {
+    publishedAt: Timestamp.fromMillis(4000),
+    updatedAt: Timestamp.fromMillis(9000),
+  })
+  await addSong("private", { userId: "bob", isPublic: false })
+  await addSong("hidden", { userId: "carol", name: "Secret" })
+  await api.songs[":id"].hide.$post({ param: { id: "hidden" } }, as("admin"))
+
+  const res = await api.sitemap.$get()
+  expect(res.status).toBe(200)
+  expect(await res.json()).toEqual({
+    songs: [
+      { id: "edited", updatedAt: "1970-01-01T00:00:09.000Z" },
+      { id: "old", updatedAt: "1970-01-01T00:00:03.000Z" },
+    ],
+    users: [{ id: "alice", updatedAt: "1970-01-01T00:00:04.000Z" }],
+  })
+})
+
+test("reads all songs for search engines at most every ten minutes", async () => {
+  let now = 0
+  const getSitemap = createSitemapLoader(db, () => now)
+  const listIds = async () => (await getSitemap()).songs.map(({ id }) => id)
+  await addSong("a")
+  expect(await listIds()).toEqual(["a"])
+
+  await db.doc("songs/a").update({ isPublic: false })
+  now = 10 * 60 * 1000 - 1
+  expect(await listIds()).toEqual(["a"])
+  now++
+  expect(await listIds()).toEqual([])
 })

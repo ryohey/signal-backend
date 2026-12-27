@@ -18,6 +18,7 @@ import {
 import { decodeCursor } from "./songs/cursor.js"
 import { detailsSchema, saveDetails, tagSchema } from "./songs/details.js"
 import { searchPublicSongs } from "./songs/search.js"
+import { createSitemapRoute } from "./songs/sitemap.js"
 import {
   countPlay,
   createSong,
@@ -311,6 +312,8 @@ export const createApp = ({ db, auth, post = fetch }: Services) =>
     .get("/reports", signedIn(auth), admin(db), async (c) =>
       c.json({ songs: await listReportedSongs(db) }, 200),
     )
+    // What search engines should know about. The community pages ask for it.
+    .route("/sitemap", createSitemapRoute(db))
     .get("/config", (c) => c.json(appConfig, 200))
     // A MIDI file of another site
     .get("/midi", midiQuery, async (c) => {
