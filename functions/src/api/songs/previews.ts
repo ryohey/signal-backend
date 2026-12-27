@@ -4,7 +4,7 @@ import {
   Timestamp,
 } from "firebase-admin/firestore"
 import type { ConnectedApp } from "../connections/connections.js"
-import { songDataSchema } from "./schema.js"
+import { getVersionRef, historyRef } from "./versions.js"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const KEEP_DAYS = 30
@@ -17,12 +17,12 @@ const KEEP_DAYS = 30
 export const createPreview = async (
   db: Firestore,
   { userId, clientId }: ConnectedApp,
-  dataRef: DocumentReference,
+  { id: songId, version }: { id: string; version: string },
 ): Promise<string> => {
   const { id } = await db.collection("previews").add({
     userId,
     clientId,
-    dataRef,
+    dataRef: getVersionRef(historyRef(db, userId, songId), version),
     expiresAt: Timestamp.fromMillis(Date.now() + KEEP_DAYS * DAY_MS),
   })
   return id
@@ -40,8 +40,7 @@ export const getPreview = async (
   ) {
     return null
   }
-  const { success, data } = songDataSchema.safeParse(
-    (await dataRef.get()).data(),
-  )
-  return success && data.userId === preview.get("userId") ? data.data : null
+  // The file is gone with the song, or when the history has too many versions
+  const data = (await dataRef.get()).get("data")
+  return data instanceof Uint8Array ? data : null
 }

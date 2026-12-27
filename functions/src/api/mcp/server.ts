@@ -17,14 +17,13 @@ import {
   getSongContent,
   KEEP_SHARED_SONGS_DAYS,
   listSongsOfUser,
+  restoreVersion,
+  type SavedOwnSong,
   type SavedSong,
   type StoredSong,
+  updateSong,
 } from "../songs/songs.js"
-import {
-  KEEP_VERSIONS_DAYS,
-  replaceSong,
-  restoreVersion,
-} from "../songs/versions.js"
+import { KEPT_SAVES } from "../songs/versions.js"
 import { EditError, editSong, editsSchema } from "./edit.js"
 import { songFromMidi } from "./fromMidi.js"
 import { loadPlayerPage, type PlayerPage } from "./player.js"
@@ -89,7 +88,7 @@ const summarySchema = z.object({
     .string()
     .optional()
     .describe(
-      `The version from before, which restore_song goes back to. It is kept for ${KEEP_VERSIONS_DAYS} days.`,
+      `The version from before, which restore_song goes back to. The last ${KEPT_SAVES} saves are kept.`,
     ),
   midi_url: z.string(),
   editor_url: z
@@ -185,8 +184,8 @@ const WITH_OR_WITHOUT_ACCOUNT = {
 
 /**
  * For tools that replace a song. The stores want both hints as soon as one use
- * of a tool needs them: the version from before is gone after 30 days, and a
- * change of a published song is public at once.
+ * of a tool needs them: the history of a song does not keep every version,
+ * and a change of a published song is public at once.
  */
 const OVERWRITES = {
   readOnlyHint: false,
@@ -230,15 +229,11 @@ const createServer = (
 
   /** The player has no account, so a song of a person needs a preview */
   const answerWithPreview = async (
-    saved: SavedSong & { previousVersion?: string },
+    saved: SavedOwnSong,
     song: Song,
     owner: ConnectedApp,
   ) => {
-    const stored = await getSongContent(db, saved.id, owner.userId)
-    if (stored === null) {
-      return songNotFound(owner.userId)
-    }
-    const preview = await createPreview(db, owner, stored.dataRef)
+    const preview = await createPreview(db, owner, saved)
     return answer(
       { ...saved, isOwn: true, midiUrl: `${urls.api}/previews/${preview}` },
       song,
@@ -266,7 +261,7 @@ const createServer = (
       return answerWithPreview(saved, song, app)
     }
     const { id, stored } = source
-    const saved = await replaceSong(db, id, userId, content, stored.updatedAt)
+    const saved = await updateSong(db, id, userId, content, stored.updatedAt)
     switch (saved) {
       case false:
         return songNotFound(userId)
@@ -306,7 +301,7 @@ const createServer = (
     {
       title: "Edit a song",
       description:
-        "Changes the MIDI notes and events of a song, and shows the piano roll of the result with a player. A song in the account of the person is changed in place, and restore_song can undo that for 30 days. When the song is published, the change is public at once. Of any other song, a changed copy with its own song_id is made, and the original stays as it is. Takes several changes at once. They are applied in order, and an index or a tick counts as it is after the changes before it.",
+        "Changes the MIDI notes and events of a song, and shows the piano roll of the result with a player. A song in the account of the person is changed in place, and restore_song can undo that. When the song is published, the change is public at once. Of any other song, a changed copy with its own song_id is made, and the original stays as it is. Takes several changes at once. They are applied in order, and an index or a tick counts as it is after the changes before it.",
       inputSchema: z.object({
         song_id: songIdSchema,
         edits: editsSchema,
@@ -454,7 +449,7 @@ const createServer = (
           : false
       if (saved === false) {
         return fail(
-          `There is no such version of a song of this person. Versions are kept for ${KEEP_VERSIONS_DAYS} days.`,
+          `There is no such version of a song of this person. The last ${KEPT_SAVES} saves are kept.`,
         )
       }
       const loaded = await loadSong(db, song_id, userId)

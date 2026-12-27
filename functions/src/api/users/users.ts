@@ -82,6 +82,9 @@ export const deleteUser = async (
   const deletions = Promise.all(refs.map((ref) => writer.delete(ref)))
   await Promise.all([deletions, writer.close()])
 
+  await db.recursiveDelete(
+    db.collection("users").doc(id).collection("songHistories"),
+  )
   await auth.deleteUser(id)
 }
 

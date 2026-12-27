@@ -67,7 +67,7 @@ People can ask ChatGPT, Claude and others for a song, hear it in the conversatio
 
 - `create_song` writes a whole song, `edit_song` changes a part of it, and `get_song` reads it. With an account, `list_songs` lists the songs of the person, and `restore_song` goes back to the version before an edit.
 - Songs are JSON (`song.ts`). It has everything that a MIDI file can hold, with the names of the events in the editor. Notes are short arrays, `[tick, duration, noteNumber, velocity]`.
-- Without an account they are saved like all other songs, in `songs` and `songData`, but have no owner (`createSharedSong` in `songs/songs.ts`). Their `userId` is empty, so nobody can change, publish or delete them, and they are not in lists, the search or the sitemap. Who knows the ID can read them. Firestore deletes them 30 days after they were made, by a TTL policy on `expiresAt`. Songs of people do not have that field, so never add it to one. Only their old versions have it.
+- Without an account they are saved like all other songs, in `songs` and `songData`, but have no owner (`createSharedSong` in `songs/songs.ts`). Their `userId` is empty, so nobody can change, publish or delete them, and they are not in lists, the search or the sitemap. Who knows the ID can read them. Firestore deletes them 30 days after they were made, by a TTL policy on `expiresAt`. Songs of people do not have that field, so never add it to one.
 - Every edit of such a song makes a new song with its own ID. So a player in a conversation keeps playing the version that it showed, going back is only a matter of the ID, and two edits can not overwrite each other.
 - The AI can also read and edit the published songs of people, by their ID. The original stays as it is, because an edit makes a new song.
 - The button "Open in signal" leads to `/edit?song=<ID>`, like the button of the community pages. The editor opens it as a new song, because it does not belong to the person. Saving it there makes a song of their own, which is not deleted after 30 days.
@@ -81,10 +81,10 @@ People can connect their account, once for each app. Then the AI saves new songs
 - **When:** the other tools work without an account. An app asks for one when the AI calls `list_songs` or `restore_song`. Claude and others do that after a 401, and ChatGPT after a special answer of the tool.
 - **Apps:** only those of the origins in `APP_ORIGINS` can connect. They describe themselves in a document at the address that is their ID ([Client ID Metadata Document](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration)), so nothing is registered here.
 - **Tokens** are random and only stored as hashes (`oauthTokens`). An access token is valid for an hour. A refresh token is valid for 180 days and only once, so an app that is used stays connected. When one is used again later, it may be stolen, and the connection ends.
-- **Old versions:** `edit_song` keeps the version from before for 30 days (`songs/versions.ts`), as a document in `songData` that the song does not point to anymore.
+- **Old versions:** `edit_song` and `restore_song` save like the editor does, so both versions are in the history of the song (`songs/versions.ts`), and people see them there. The history keeps the last 50 saves, and those with a name.
 - **Two at once:** the AI does not change a song that was saved since it read it, and the editor does not save over a version that it does not know (`ifUpdatedAt`).
 
-- **Player:** it can not sign in, so for a private song it gets an address that nobody can guess (`songs/previews.ts`). The address ends after 30 days, or with the connection of the app.
+- **Player:** it can not sign in, so for a private song it gets an address that nobody can guess (`songs/previews.ts`). It leads to one version in the history. The address ends after 30 days, or with the connection of the app.
 
 #### The account for reviews
 

@@ -7,10 +7,17 @@ import {
   type Query,
   Timestamp,
   type Transaction,
+  type WriteBatch,
 } from "firebase-admin/firestore"
 import { isAdmin } from "../admin/admins.js"
 import { type Cursor, encodeCursor } from "./cursor.js"
 import { NO_OWNER, songDataSchema, songSchema } from "./schema.js"
+import {
+  appendRevision,
+  getVersionRef,
+  historyRef,
+  readHistory,
+} from "./versions.js"
 
 export interface Song {
   id: string
@@ -219,8 +226,6 @@ export interface SongContent {
 export interface StoredSong extends SongContent {
   userId: string
   updatedAt: string
-  /** Where the MIDI file is, for createPreview */
-  dataRef: DocumentReference
 }
 
 export const getSongContent = async (
@@ -255,7 +260,6 @@ export const getSongContent = async (
     midi: data.data.data,
     userId,
     updatedAt: song.data.updatedAt.toDate().toISOString(),
-    dataRef,
   }
 }
 
@@ -266,28 +270,53 @@ export interface SavedSong {
   updatedAt: string
 }
 
-const addSong = async (
+/** The IDs are those of the history, see versions.ts */
+export interface SavedOwnSong extends SavedSong {
+  /** What was saved */
+  version: string
+  /** What was there before */
+  previousVersion?: string
+}
+
+const addSong = (
   db: Firestore,
+  batch: WriteBatch,
   owner: { userId: string; expiresAt?: Timestamp },
   { name, midi }: SongContent,
-): Promise<SavedSong> => {
-  const now = Timestamp.now()
+  now: Timestamp,
+): SavedSong => {
   const common = { ...owner, createdAt: now, updatedAt: now }
   const ref = db.collection("songs").doc()
   const dataRef = db.collection("songData").doc()
-  await db
-    .batch()
+  batch
     .create(dataRef, { ...common, data: midi })
     .create(ref, { ...common, name, dataRef })
-    .commit()
   return { id: ref.id, updatedAt: now.toDate().toISOString() }
 }
 
-export const createSong = (
+export const createSong = async (
   db: Firestore,
   userId: string,
   content: SongContent,
-) => addSong(db, { userId }, content)
+): Promise<SavedOwnSong> => {
+  const now = Timestamp.now()
+  const batch = db.batch()
+  const saved = addSong(db, batch, { userId }, content, now)
+  const history = historyRef(db, userId, saved.id)
+  const entries: Awaited<ReturnType<typeof readHistory>> = []
+  const version = appendRevision(
+    batch,
+    history,
+    entries,
+    content,
+    "manual",
+    null,
+    now,
+  )
+  batch.create(history, { entries })
+  await batch.commit()
+  return { ...saved, version }
+}
 
 /** Firestore deletes shared songs then, see firestore.indexes.json */
 export const KEEP_SHARED_SONGS_DAYS = 30
@@ -295,23 +324,27 @@ export const KEEP_SHARED_SONGS_DAYS = 30
 /**
  * Saves a song for somebody who has no account, or is not signed in. Everyone
  * who knows its ID can read it, but it is in no list. It never changes, because
- * only an owner can change a song. The editor opens it as a new song, like the
- * public songs of others, and saving it there makes a copy that stays.
+ * only an owner can change a song, so it has no history either. The editor opens
+ * it as a new song, like the public songs of others, and saving it there makes a
+ * copy that stays.
  */
-export const createSharedSong = (db: Firestore, content: SongContent) =>
-  addSong(
-    db,
-    {
-      userId: NO_OWNER,
-      expiresAt: inDays(KEEP_SHARED_SONGS_DAYS),
-    },
-    content,
-  )
+export const createSharedSong = async (
+  db: Firestore,
+  content: SongContent,
+): Promise<SavedSong> => {
+  const batch = db.batch()
+  const expiresAt = inDays(KEEP_SHARED_SONGS_DAYS)
+  const owner = { userId: NO_OWNER, expiresAt }
+  const saved = addSong(db, batch, owner, content, Timestamp.now())
+  await batch.commit()
+  return saved
+}
 
-export interface OwnSong {
+interface OwnSong {
   ref: DocumentReference
+  snapshot: DocumentSnapshot
+  data?: DocumentSnapshot
   name: string
-  isPublic: boolean
   updatedAt: string | null
   /** null when the data is gone, or belongs to somebody else */
   dataRef: DocumentReference | null
@@ -319,7 +352,7 @@ export interface OwnSong {
 }
 
 /** Returns null when there is no such song, or it belongs to somebody else */
-export const getOwnSong = async (
+const getOwnSong = async (
   db: Firestore,
   transaction: Transaction,
   id: string,
@@ -333,24 +366,62 @@ export const getOwnSong = async (
   const updatedAt = song.get("updatedAt")
   const common = {
     ref,
+    snapshot: song,
     name: String(song.get("name") ?? ""),
-    isPublic: song.get("isPublic") === true,
     updatedAt:
       updatedAt instanceof Timestamp ? updatedAt.toDate().toISOString() : null,
     isHidden: song.get("hiddenAt") != null,
   }
   const dataRef = getDataRef(song)
-  if (
-    dataRef === null ||
-    (await transaction.get(dataRef)).get("userId") !== userId
-  ) {
-    return { ...common, dataRef: null }
-  }
-  return { ...common, dataRef }
+  const data = dataRef ? await transaction.get(dataRef) : undefined
+  return data?.get("userId") === userId
+    ? { ...common, dataRef, data }
+    : { ...common, dataRef: null }
 }
+
+const hasData = (
+  song: OwnSong,
+): song is OwnSong & { dataRef: DocumentReference } => song.dataRef !== null
 
 // The functions below return false when the song can not be changed, because
 // there is none or it belongs to somebody else
+
+/** Saves over a song. Both versions are in its history after that. */
+const saveOver = (
+  transaction: Transaction,
+  song: OwnSong & { dataRef: DocumentReference },
+  history: DocumentReference,
+  entries: Awaited<ReturnType<typeof readHistory>>,
+  { name, midi }: SongContent,
+): SavedOwnSong => {
+  const now = Timestamp.now()
+  const append = (content: SongContent, date: Timestamp) =>
+    appendRevision(transaction, history, entries, content, "manual", null, date)
+
+  let previousVersion = entries.find(
+    ({ kind, createdAt }) => kind === "manual" && createdAt === song.updatedAt,
+  )?.id
+  // Preserve the last save of editors that do not write the history
+  const data = song.data?.get("data")
+  if (previousVersion === undefined && data instanceof Uint8Array) {
+    const date = song.snapshot.get("updatedAt")
+    previousVersion = append(
+      { name: song.name, midi: data },
+      date instanceof Timestamp ? date : now,
+    )
+    entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  }
+  const version = append({ name, midi }, now)
+  transaction.set(history, { entries })
+  transaction.update(song.ref, { name, updatedAt: now })
+  transaction.update(song.dataRef, { data: midi, updatedAt: now })
+  return {
+    id: song.ref.id,
+    updatedAt: now.toDate().toISOString(),
+    version,
+    ...(previousVersion !== undefined && { previousVersion }),
+  }
+}
 
 /**
  * Somebody who knows only an older version would undo what was saved in the
@@ -361,21 +432,51 @@ export const updateSong = (
   db: Firestore,
   id: string,
   userId: string,
-  { name, midi }: SongContent,
+  content: SongContent,
   ifUpdatedAt?: string,
-): Promise<SavedSong | false | "changed"> =>
+): Promise<SavedOwnSong | false | "changed"> =>
   db.runTransaction(async (transaction) => {
     const song = await getOwnSong(db, transaction, id, userId)
-    if (song === null || song.dataRef === null) {
+    if (song === null || !hasData(song)) {
       return false
     }
     if (ifUpdatedAt !== undefined && song.updatedAt !== ifUpdatedAt) {
       return "changed"
     }
-    const updatedAt = Timestamp.now()
-    transaction.update(song.ref, { name, updatedAt })
-    transaction.update(song.dataRef, { data: midi, updatedAt })
-    return { id, updatedAt: updatedAt.toDate().toISOString() }
+    const history = historyRef(db, userId, id)
+    const entries = await readHistory(transaction, history)
+    return saveOver(transaction, song, history, entries, content)
+  })
+
+/**
+ * Saves a version of the history again, so this can be undone too. Also returns
+ * false when there is no such version.
+ */
+export const restoreVersion = (
+  db: Firestore,
+  id: string,
+  userId: string,
+  version: string,
+): Promise<SavedOwnSong | false> =>
+  db.runTransaction(async (transaction) => {
+    const song = await getOwnSong(db, transaction, id, userId)
+    if (song === null || !hasData(song)) {
+      return false
+    }
+    const history = historyRef(db, userId, id)
+    const entries = await readHistory(transaction, history)
+    const entry = entries.find((entry) => entry.id === version)
+    if (entry === undefined) {
+      return false
+    }
+    const file = await transaction.get(getVersionRef(history, version))
+    const midi = file.get("data")
+    return midi instanceof Uint8Array
+      ? saveOver(transaction, song, history, entries, {
+          name: entry.name,
+          midi,
+        })
+      : false
   })
 
 export const publishSong = (
@@ -421,25 +522,15 @@ export const unpublishSong = (
     return true
   })
 
-export const deleteSong = (
+export const deleteSong = async (
   db: Firestore,
   id: string,
   userId: string,
-): Promise<boolean> =>
-  db.runTransaction(async (transaction) => {
+): Promise<boolean> => {
+  const deleted = await db.runTransaction(async (transaction) => {
     const song = await getOwnSong(db, transaction, id, userId)
     if (song === null) {
       return false
-    }
-    const versions = await transaction.get(
-      db
-        .collection("songData")
-        .where("userId", "==", userId)
-        .where("versionOf", "==", id)
-        .select(),
-    )
-    for (const version of versions.docs) {
-      transaction.delete(version.ref)
     }
     transaction.delete(song.ref)
     if (song.dataRef !== null) {
@@ -447,6 +538,10 @@ export const deleteSong = (
     }
     return true
   })
+
+  if (deleted) await db.recursiveDelete(historyRef(db, userId, id))
+  return deleted
+}
 
 // The two functions below are for administrators
 

@@ -1,11 +1,7 @@
 import { createHash } from "node:crypto"
 import { deleteApp, initializeApp } from "firebase-admin/app"
 import type { DecodedIdToken } from "firebase-admin/auth"
-import {
-  type DocumentReference,
-  getFirestore,
-  Timestamp,
-} from "firebase-admin/firestore"
+import { getFirestore, Timestamp } from "firebase-admin/firestore"
 import { afterAll, beforeEach, expect, test, vi } from "vitest"
 import { createApp } from "../app.js"
 
@@ -45,6 +41,7 @@ const COLLECTIONS = [
   "oauthTokens",
   "previews",
   "settings",
+  "users",
 ]
 
 beforeEach(async () => {
@@ -386,46 +383,70 @@ test("changes a song of the person in place, and goes back", async () => {
   expect(await getNote(token, song_id)).toBe(61)
 })
 
-test("only old versions of a song expire", async () => {
+const listVersions = async (id: string) => {
+  const res = await app.request(`/songs/${id}/versions`, {
+    headers: as("alice"),
+  })
+  const { versions } = (await res.json()) as {
+    versions: { id: string; name: string; kind: string }[]
+  }
+  return versions
+}
+
+test("edits of an AI are in the version history of the editor", async () => {
   const { access_token: token } = await connect("alice")
-  const { structuredContent } = await call(token, "create_song", song)
-  const { song_id } = structuredContent
+  const { structuredContent: made } = await call(token, "create_song", song)
+  const { song_id } = made
   const { structuredContent: edited } = await call(token, "edit_song", {
     song_id,
-    edits: up,
+    edits: [{ op: "updateSong", name: "New" }],
   })
-  const getExpiring = async () => {
-    const current: DocumentReference = (
-      await db.doc(`songs/${song_id}`).get()
-    ).get("dataRef")
-    const { docs } = await db.collection("songData").get()
-    return docs.map((doc) => ({
-      isCurrent: doc.id === current.id,
-      expires: doc.get("expiresAt") !== undefined,
-    }))
-  }
-  const expected = expect.arrayContaining([
-    { isCurrent: true, expires: false },
-    { isCurrent: false, expires: true },
-  ])
-  expect(await getExpiring()).toEqual(expected)
-  await call(token, "restore_song", {
+  const { structuredContent: restored } = await call(token, "restore_song", {
     song_id,
     version: edited.previous_version,
   })
-  expect(await getExpiring()).toEqual(expected)
-  expect(await getExpiring()).toHaveLength(2)
+  const versions = await listVersions(song_id)
+  expect(versions.map(({ name, kind }) => `${kind} ${name}`)).toEqual([
+    "manual Mine",
+    "manual New",
+    "manual Mine",
+  ])
+  expect(versions[1]?.id).toBe(restored.previous_version)
+  expect(versions[2]?.id).toBe(edited.previous_version)
 
-  // They go with the song
+  // Without the song, nothing is left that the player could load
+  expect(await loadPreview(edited.midi_url)).toBe(200)
   const res = await app.request(`/songs/${song_id}`, {
     method: "DELETE",
     headers: as("alice"),
   })
   expect(res.status).toBe(204)
   expect((await db.collection("songData").get()).size).toBe(0)
+  expect(await loadPreview(edited.midi_url)).toBe(404)
 })
 
-test("keeps a published song public, and its old version private", async () => {
+test("an edit keeps what an editor saved without the history", async () => {
+  const { access_token: token } = await connect("alice")
+  const { structuredContent: made } = await call(token, "create_song", song)
+  const { song_id } = made
+  // Older editors write to Firestore themselves
+  const ref = db.doc(`songs/${song_id}`)
+  const updatedAt = Timestamp.fromMillis(Date.now() + 5)
+  const midi = (await (await ref.get()).get("dataRef").get()).get("data")
+  await ref.update({ name: "By hand", updatedAt })
+  await (await ref.get()).get("dataRef").update({ data: midi, updatedAt })
+
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  const { structuredContent: edited } = await call(token, "edit_song", {
+    song_id,
+    edits: [{ op: "updateSong", name: "New" }],
+  })
+  const versions = await listVersions(song_id)
+  expect(versions.map(({ name }) => name)).toEqual(["New", "By hand", "Mine"])
+  expect(edited.previous_version).toBe(versions[1]?.id)
+})
+
+test("keeps a published song public, and its history private", async () => {
   const { access_token: token } = await connect("alice")
   const { structuredContent } = await call(token, "create_song", song)
   const { song_id } = structuredContent
@@ -435,11 +456,11 @@ test("keeps a published song public, and its old version private", async () => {
   })
   await call(token, "edit_song", { song_id, edits: up })
   expect((await app.request(`/songs/${song_id}/midi`)).status).toBe(200)
-  const versions = await db
-    .collection("songData")
-    .where("versionOf", "==", song_id)
-    .get()
-  expect(versions.docs.map((doc) => doc.get("isPublic"))).toEqual([false])
+  const [version] = await listVersions(song_id)
+  const path = `/songs/${song_id}/versions/${version?.id}`
+  expect((await app.request(path)).status).toBe(401)
+  expect((await app.request(path, { headers: as("bob") })).status).toBe(404)
+  expect((await app.request(path, { headers: as("alice") })).status).toBe(200)
 })
 
 test("the songs of others stay as they are", async () => {
