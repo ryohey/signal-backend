@@ -94,6 +94,12 @@
     }
   ],
   "fieldOverrides": [
+    { "collectionGroup": "versions", "fieldPath": "data", "indexes": [] },
+    {
+      "collectionGroup": "songHistories",
+      "fieldPath": "entries",
+      "indexes": []
+    },
     {
       "collectionGroup": "midis",
       "fieldPath": "expiresAt",

@@ -37,6 +37,12 @@ import {
   updateSong,
 } from "./songs/songs.js"
 import {
+  listVersions,
+  renameVersion,
+  saveVersion,
+  versionMidi,
+} from "./songs/versions.js"
+import {
   deleteUser,
   getUser,
   profileSchema,
@@ -155,9 +161,14 @@ const detailsJson = zValidator("json", detailsSchema, (result, c) =>
     : c.json({ error: z.prettifyError(result.error) }, 400),
 )
 
+const versionLabel = z.string().trim().min(1).max(100)
 const songForm = zValidator(
   "form",
-  z.object({ name: z.string().max(1000), midi: z.file() }),
+  z.object({
+    name: z.string().max(1000),
+    midi: z.file(),
+    label: versionLabel.optional(),
+  }),
   (result, c) =>
     result.success
       ? undefined
@@ -186,6 +197,60 @@ export const createApp = ({ db, auth, post = fetch }: Services) =>
     // People are recognized by a token and not by a cookie, so a page of another
     // origin gains nothing by calling this
     .use(cors({ origin: "*", maxAge: 86400 }))
+    .use("/songs/*", async (c, next) => {
+      if (/%2f/i.test(c.req.path)) return c.json({ error: "Invalid ID" }, 400)
+      await next()
+    })
+    .get("/songs/:id/versions", signedIn(auth), async (c) => {
+      const versions = await listVersions(
+        db,
+        c.req.param("id"),
+        c.var.viewer.id,
+      )
+      return versions
+        ? c.json({ versions }, 200)
+        : c.json({ error: "Song not found" }, 404)
+    })
+    .post("/songs/:id/versions", signedIn(auth), songForm, async (c) => {
+      const form = c.req.valid("form")
+      const saved = await saveVersion(
+        db,
+        c.req.param("id"),
+        c.var.viewer.id,
+        await readContent(form),
+        form.label ?? null,
+      )
+      return saved
+        ? c.body(null, 204)
+        : c.json({ error: "Song not found" }, 404)
+    })
+    .put(
+      "/songs/:id/versions/:version",
+      signedIn(auth),
+      zValidator("json", z.object({ label: versionLabel })),
+      async (c) => {
+        const { id, version } = c.req.param()
+        return (await renameVersion(
+          db,
+          id,
+          c.var.viewer.id,
+          version,
+          c.req.valid("json").label,
+        ))
+          ? c.body(null, 204)
+          : c.json({ error: "Version not found" }, 404)
+      },
+    )
+    .get("/songs/:id/versions/:version", signedIn(auth), async (c) => {
+      const { id, version } = c.req.param()
+      const data = await versionMidi(db, id, c.var.viewer.id, version)
+      return data
+        ? c.body(new Uint8Array(data), 200, {
+            "Content-Type": "audio/midi",
+            "Cache-Control": "private, no-store",
+          })
+        : c.json({ error: "Version not found" }, 404)
+    })
     .get("/songs", publicListQuery, async (c) => {
       const { limit, cursor = null, sort, q, tag } = c.req.valid("query")
       const page = { limit, cursor }
