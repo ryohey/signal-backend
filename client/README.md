@@ -11,9 +11,9 @@ const client = createClient({
   emulatorHost: "localhost",
 })
 
-// When the buttons to sign in appear. Without it Safari blocks the window
-await client.auth.prepareSignIn()
-// Later, in the click handler
+// When the buttons to sign in appear. Without it the window stays empty longer
+client.auth.prepareSignIn()
+// Right in the click handler, or the browser blocks the window
 await client.auth.signIn("google")
 const res = await client.api.songs.$get({ query: {} })
 ```

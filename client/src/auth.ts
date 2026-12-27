@@ -18,6 +18,7 @@ import {
   signOut,
   updateCurrentUser,
 } from "firebase/auth"
+import { SignInWindowError, withSignInWindow } from "./signInWindow"
 
 export type SignInProvider = "google" | "github" | "apple"
 
@@ -70,6 +71,9 @@ const createProvider = (provider: SignInProvider) => {
 }
 
 const getReason = (error: unknown): SignInErrorReason => {
+  if (error instanceof SignInWindowError) {
+    return error.reason === "timeout" ? "unknown" : error.reason
+  }
   switch ((error as { code?: unknown } | null)?.code) {
     case AuthErrorCodes.POPUP_CLOSED_BY_USER:
     case AuthErrorCodes.EXPIRED_POPUP_REQUEST:
@@ -99,10 +103,10 @@ export const createAuth = (app: FirebaseApp, emulatorURL: string | null) => {
     connectAuthEmulator(auth, emulatorURL)
   }
 
-  // The window can only open once a script of Google has loaded. Safari blocks
-  // it when that happens after the click, so the script has to load earlier.
-  // `auth` could load it, but then nobody is signed in until it has loaded, and
-  // every call of the API waits. So the window belongs to an app of its own.
+  // The window is empty until a script of Google has loaded, so the script loads
+  // earlier. `auth` could load it, but then nobody is signed in until it has
+  // loaded, and every call of the API waits. So the window belongs to an app of
+  // its own.
   let windowAuth: Auth | null = null
   const getWindowAuth = () => {
     if (windowAuth === null) {
@@ -120,7 +124,9 @@ export const createAuth = (app: FirebaseApp, emulatorURL: string | null) => {
   /** The person closes it, or it closes itself after they signed in */
   const openWindow = async (provider: SignInProvider) => {
     try {
-      return await signInWithPopup(getWindowAuth(), createProvider(provider))
+      return await withSignInWindow(() =>
+        signInWithPopup(getWindowAuth(), createProvider(provider)),
+      )
     } catch (cause) {
       throw new SignInError(getReason(cause), { cause })
     }
@@ -128,8 +134,8 @@ export const createAuth = (app: FirebaseApp, emulatorURL: string | null) => {
 
   return {
     /**
-     * Call it when the buttons to sign in appear, and enable them once it
-     * resolves
+     * Call it when the buttons to sign in appear, so that the window is not empty
+     * for long. The buttons work before it resolves.
      */
     prepareSignIn: (): Promise<void> => getWindowAuth().authStateReady(),
 
