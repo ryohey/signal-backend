@@ -63,7 +63,7 @@ export const deleteUser = async (
   id: string,
 ) => {
   const snapshots = await Promise.all(
-    ["songs", "songData"].map((name) =>
+    ["songs", "songData", "reports"].map((name) =>
       db.collection(name).where("userId", "==", id).select().get(),
     ),
   )

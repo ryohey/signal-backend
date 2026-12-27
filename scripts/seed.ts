@@ -97,6 +97,9 @@ for (const { uid, name, bio } of people) {
   }
 }
 
+// Bob can hide songs and see reports
+await db.doc("admins/seed-bob").set({})
+
 console.log(
   `Added ${people.map((p) => p.name).join(" and ")}. Choose one of them in the sign-in window for Google.`,
 )

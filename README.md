@@ -27,12 +27,23 @@ Needs Node 24 (`fnm use` or `nvm use`), pnpm, and Java 21 or later for the emula
 - `POST /songs`, `PUT /songs/:id` - Creates or saves a song of the person who signed in, from a form with `name` and `midi`.
 - `DELETE /songs/:id`, `POST /songs/:id/publish`, `POST /songs/:id/unpublish` - Only for the owner. Others get 404.
 - `POST /songs/:id/plays` - Counts a play of a published song.
+- `POST /songs/:id/reports` - Reports a published song to the administrators, with a `reason` and a `comment`. Needs an account, and keeps one report per person and song.
 - `GET /users/:id` - Name and bio.
 - `GET /users/:id/songs?limit=&cursor=` - Published songs of one person, newest first. Someone who looks at their own list also gets the private songs, and the last changed song comes first.
 - `PUT /profile` - Saves name and bio of the person who signed in, and copies them to their songs.
+- `GET /account` - Whether the person who signed in is an administrator.
 - `DELETE /account` - Deletes the account of the person who signed in, with everything that belongs to it.
 - `GET /midi?url=` - A MIDI file of another site.
 - `GET /config` - What apps load when they start, without waiting for it. For now only the oldest supported version of the desktop app. It is in `functions/src/api/config.ts`.
+
+Only for administrators. Others get 403.
+
+- `GET /reports` - Reported songs that are still public, the one with the newest report first.
+- `DELETE /songs/:id/reports` - Keeps the song as it is and deletes its reports.
+- `POST /songs/:id/hide` - Takes a published song down and deletes its reports. Its owner still sees it with `isHidden`, but gets 403 when publishing it.
+- `POST /songs/:id/unhide` - Makes it public again, unless its owner unpublished it in the meantime.
+
+To make someone an administrator, open Firestore in the Firebase console and add a document to the collection `admins`. Its ID is the user ID of the person, which Authentication shows, and it needs no fields. Delete the document to take the right back.
 
 The Admin SDK is not limited by `firestore.rules`, so the API itself has to check who may see or change something. Released apps keep calling the API, so add to it and do not change or remove what is there.
 

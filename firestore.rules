@@ -5,12 +5,20 @@ service cloud.firestore {
     // rules do not apply to. Only the editor still reads and writes here, and
     // only what belongs to the person who is signed in.
     match /songs/{songId} {
+      // Only the function `api` may hide a song or show it again. While it is
+      // hidden, its owner can not publish it.
+      function keepsHidden() {
+        let before = resource.data.get("hiddenAt", null);
+        return request.resource.data.get("hiddenAt", null) == before
+          && (before == null || request.resource.data.get("isPublic", false) != true);
+      }
       allow read: if request.auth != null && request.auth.uid == resource.data.userId;
       allow delete: if request.auth != null && request.auth.uid == resource.data.userId;
       allow update: if request.auth != null 
         && request.auth.uid == resource.data.userId 
         && request.auth.uid == request.resource.data.userId 
         && request.resource.data.createdAt == resource.data.createdAt 
+        && keepsHidden()
         && (!request.resource.data.keys().hasAny(["playCount"]) || request.resource.data.playCount == resource.data.playCount);
       allow create: if request.auth != null 
         && request.auth.uid == request.resource.data.userId 
