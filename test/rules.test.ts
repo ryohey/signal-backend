@@ -97,6 +97,31 @@ describe("songs", () => {
     await assertFails(update("owner", { hiddenAt: 5 }))
   })
 
+  it("lets only the API write the description and the tags", async () => {
+    const song = { description: "Calm", tags: ["piano"] }
+    await assertSucceeds(update("owner", { name: "x" }, song))
+    await assertSucceeds(update("owner", { isPublic: false }, song))
+    for (const change of [
+      { description: "x" },
+      { description: deleteField() },
+      { tags: ["x"] },
+      { tags: [] },
+    ]) {
+      await assertFails(update("owner", change, song))
+      await assertFails(update("owner", { description: "x" }))
+    }
+    const add = (id: string, details: object) =>
+      setDoc(doc(firestoreOf("owner"), `songs/${id}`), {
+        name: "song",
+        userId: "owner",
+        createdAt: 1,
+        ...details,
+      })
+    await assertSucceeds(add("new-1", {}))
+    await assertFails(add("new-2", { description: "x" }))
+    await assertFails(add("new-3", { tags: ["x"] }))
+  })
+
   it("lists only the songs of the person who asks", async () => {
     await update("owner", { name: "x" })
     const songsOf = (viewer: Viewer, userId: string) =>

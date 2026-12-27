@@ -16,6 +16,7 @@ import {
   reportSong,
 } from "./reports/reports.js"
 import { decodeCursor } from "./songs/cursor.js"
+import { detailsSchema, saveDetails, tagSchema } from "./songs/details.js"
 import { searchPublicSongs } from "./songs/search.js"
 import {
   countPlay,
@@ -28,6 +29,7 @@ import {
   listPopularSongsOfMonth,
   listPublicSongs,
   listSongsOfUser,
+  listSongsWithTag,
   publishSong,
   unhideSong,
   unpublishSong,
@@ -116,6 +118,7 @@ const listQuerySchema = z.object({
 const publicListQuerySchema = listQuerySchema.extend({
   sort: z.enum(["newest", "popular", "popular-month"]).default("newest"),
   q: z.string().trim().max(100).default(""),
+  tag: tagSchema.optional(),
 })
 
 const publicListQuery = zValidator(
@@ -140,6 +143,12 @@ const profileJson = zValidator("json", profileSchema, (result, c) =>
 )
 
 const reportJson = zValidator("json", reportSchema, (result, c) =>
+  result.success
+    ? undefined
+    : c.json({ error: z.prettifyError(result.error) }, 400),
+)
+
+const detailsJson = zValidator("json", detailsSchema, (result, c) =>
   result.success
     ? undefined
     : c.json({ error: z.prettifyError(result.error) }, 400),
@@ -177,10 +186,13 @@ export const createApp = ({ db, auth, post = fetch }: Services) =>
     // origin gains nothing by calling this
     .use(cors({ origin: "*", maxAge: 86400 }))
     .get("/songs", publicListQuery, async (c) => {
-      const { limit, cursor = null, sort, q } = c.req.valid("query")
+      const { limit, cursor = null, sort, q, tag } = c.req.valid("query")
       const page = { limit, cursor }
       if (q !== "") {
         return c.json(await searchPublicSongs(db, q, page), 200)
+      }
+      if (tag !== undefined) {
+        return c.json(await listSongsWithTag(db, tag, page), 200)
       }
       switch (sort) {
         case "newest":
@@ -227,6 +239,17 @@ export const createApp = ({ db, auth, post = fetch }: Services) =>
       const content = await readContent(c.req.valid("form"))
       return (await updateSong(db, c.req.param("id"), c.var.viewer.id, content))
         ? c.body(null, 204)
+        : c.json({ error: "Song not found" }, 404)
+    })
+    .put("/songs/:id/details", signedIn(auth), detailsJson, async (c) => {
+      const details = c.req.valid("json")
+      return (await saveDetails(
+        db,
+        c.req.param("id"),
+        c.var.viewer.id,
+        details,
+      ))
+        ? c.json(details, 200)
         : c.json({ error: "Song not found" }, 404)
     })
     .delete("/songs/:id", signedIn(auth), async (c) => {

@@ -23,10 +23,12 @@ Needs Node 24 (`fnm use` or `nvm use`), pnpm, and Java 21 or later for the emula
 
 - `GET /songs?limit=&cursor=` - Published songs, newest first. `nextCursor` is null on the last page.
   - `sort=popular` puts the most played songs first, and `sort=popular-month` the most played ones of the last 30 days, on a single page.
-  - `q=` searches in the names of songs and authors, newest first. New names are found after a day at most. `songs/search.ts` explains how it works.
+  - `tag=` lists the songs with a tag, newest first.
+  - `q=` searches in the names of songs and authors and in tags, newest first. New names and tags are found after a day at most. `songs/search.ts` explains how it works.
 - `GET /songs/:id` - One song. Private songs answer 404 to everyone but their owner.
 - `GET /songs/:id/midi` - The MIDI file of the song, with the same rule.
 - `POST /songs`, `PUT /songs/:id` - Creates or saves a song of the person who signed in, from a form with `name` and `midi`.
+- `PUT /songs/:id/details` - Saves the `description` and the `tags` of a song, and answers with them as they were saved. Tags are changed to lower case. Only for the owner.
 - `DELETE /songs/:id`, `POST /songs/:id/publish`, `POST /songs/:id/unpublish` - Only for the owner. Others get 404.
 - `POST /songs/:id/plays` - Counts a play of a published song.
 - `POST /songs/:id/reports` - Reports a published song to the administrators, with a `reason` and a `comment`. Needs an account, and keeps one report per person and song.

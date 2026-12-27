@@ -22,6 +22,8 @@ export interface Song {
   /** An administrator took it down, so it is not public either */
   isHidden: boolean
   playCount: number
+  description: string
+  tags: string[]
   author: { id: string; name: string | null }
 }
 
@@ -41,6 +43,8 @@ const toSong = (doc: DocumentSnapshot): Song | null => {
     isPublic: song.isPublic === true,
     isHidden: song.hiddenAt != null,
     playCount: song.playCount ?? 0,
+    description: song.description ?? "",
+    tags: song.tags ?? [],
     author: { id: song.userId, name: song.user?.name ?? null },
   }
 }
@@ -87,6 +91,13 @@ export const publicSongs = (db: Firestore) =>
 
 export const listPublicSongs = (db: Firestore, page: Page) =>
   listSongs(publicSongs(db), "publishedAt", page)
+
+export const listSongsWithTag = (db: Firestore, tag: string, page: Page) =>
+  listSongs(
+    publicSongs(db).where("tags", "array-contains", tag),
+    "publishedAt",
+    page,
+  )
 
 /** Leaves out songs that nobody has played, because they have no play count */
 export const listPopularSongs = (db: Firestore, page: Page) =>

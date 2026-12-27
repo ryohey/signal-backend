@@ -127,6 +127,8 @@ test("lists published songs, newest first", async () => {
     isPublic: true,
     isHidden: false,
     playCount: 5,
+    description: "",
+    tags: [],
     author: { id: "alice", name: "Alice" },
   })
 })
@@ -749,4 +751,82 @@ test("a search learns new names once its index is a day old", async () => {
 test("rejects an unknown order", async () => {
   const res = await app.request("/songs?sort=loudest")
   expect(res.status).toBe(400)
+})
+
+const saveDetails = (
+  id: string,
+  userId: string,
+  json: { description: string; tags: string[] },
+) => api.songs[":id"].details.$put({ param: { id }, json }, as(userId))
+
+test("saves the description and the tags of a song, and nothing else", async () => {
+  await addSong("a")
+  const before = (await db.doc("songs/a").get()).data()
+  const res = await saveDetails("a", "alice", {
+    description: " For my old keyboard.\n",
+    tags: ["#Casio", "ｃａｓｉｏ", " Backing  Track "],
+  })
+  const details = {
+    description: "For my old keyboard.",
+    tags: ["casio", "backing track"],
+  }
+  expect(res.status).toBe(200)
+  expect(await res.json()).toEqual(details)
+  expect((await db.doc("songs/a").get()).data()).toEqual({
+    ...before,
+    ...details,
+  })
+  expect((await list()).songs[0]).toMatchObject(details)
+})
+
+test("only the owner can save the details of a song", async () => {
+  await addSong("a")
+  const details = { description: "x", tags: [] }
+  expect((await saveDetails("a", "bob", details)).status).toBe(404)
+  expect((await saveDetails("none", "alice", details)).status).toBe(404)
+  const res = await app.request("/songs/a/details", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(details),
+  })
+  expect(res.status).toBe(401)
+  expect((await list()).songs[0]).toMatchObject({ description: "", tags: [] })
+})
+
+test("saving the details does not show a hidden song again", async () => {
+  await addAdmin()
+  await addSong("a", { name: "Etude", publishedAt: Timestamp.now() })
+  await api.songs[":id"].hide.$post({ param: { id: "a" } }, as("admin"))
+  const res = await saveDetails("a", "alice", {
+    description: "x",
+    tags: ["etude"],
+  })
+  expect(res.status).toBe(200)
+  const param = { id: "a" }
+  expect((await api.songs[":id"].$get({ param })).status).toBe(404)
+  const publish = await api.songs[":id"].publish.$post({ param }, as("alice"))
+  expect(publish.status).toBe(403)
+  expect(await listIds({})).toEqual([])
+  expect(await listIds({ tag: "etude" })).toEqual([])
+  expect(await listIds({ q: "etude" })).toEqual([])
+})
+
+test.each([
+  { description: "x".repeat(2001), tags: [] },
+  { description: "", tags: ["x".repeat(31)] },
+  { description: "", tags: [" # "] },
+  { description: "", tags: Array.from({ length: 11 }, (_, i) => `tag ${i}`) },
+])("rejects details that are too long or empty tags", async (details) => {
+  await addSong("a")
+  expect((await saveDetails("a", "alice", details)).status).toBe(400)
+})
+
+test("lists and finds public songs by tag", async () => {
+  await addSong("a", { tags: ["casio", "piano"] })
+  await addSong("b", { tags: ["casio"] })
+  await addSong("c", { tags: ["casio tone"] })
+  await addSong("private", { tags: ["casio"], isPublic: false })
+
+  expect(await listAllIds({ tag: "Casio", limit: "1" })).toEqual(["b", "a"])
+  expect(await listIds({ q: "piano casio" })).toEqual(["a"])
 })

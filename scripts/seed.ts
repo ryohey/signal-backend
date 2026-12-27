@@ -21,9 +21,16 @@ const songs = [
     name: "Morning scale",
     program: 0,
     notes: [60, 62, 64, 65, 67, 69, 71, 72],
+    description: "For warming up. Play it slowly at first.",
+    tags: ["piano", "practice"],
   },
   { name: "Slow strings", program: 48, notes: [57, 60, 64, 69] },
-  { name: "朝の散歩", program: 73, notes: [67, 69, 71, 74, 71, 69, 67] },
+  {
+    name: "朝の散歩",
+    program: 73,
+    notes: [67, 69, 71, 74, 71, 69, 67],
+    tags: ["flute"],
+  },
   { name: "Private draft", program: 4, notes: [60, 63, 67], isPublic: false },
 ]
 
@@ -92,6 +99,8 @@ for (const { uid, name, bio } of people) {
       createdAt,
       updatedAt: createdAt,
       dataRef,
+      ...(song.description !== undefined && { description: song.description }),
+      ...(song.tags !== undefined && { tags: song.tags }),
       ...(isPublic && { publishedAt: createdAt, playCount: i * 7, user }),
     })
   }

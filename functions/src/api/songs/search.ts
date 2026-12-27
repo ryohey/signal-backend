@@ -9,16 +9,16 @@ import { z } from "zod"
 import { encodeCursor } from "./cursor.js"
 import { getSongs, type Page, publicSongs } from "./songs.js"
 
-// Firestore can not search in text. The names of all public songs are kept in
-// one document instead, so that a search does not read every song. It only
-// tells which songs may match: what people get is read from the songs
+// Firestore can not search in text. The names and tags of all public songs are
+// kept in one document instead, so that a search does not read every song. It
+// only tells which songs may match: what people get is read from the songs
 // themselves, which also leaves out those that are no longer public.
 
 /** Milliseconds of publishedAt, ID, and the text to search in */
 const entrySchema = z.tuple([z.number(), z.string(), z.string()])
 type Entry = z.output<typeof entrySchema>
 
-/** Until then, a search does not know about new names of songs and authors */
+/** Until then, a search does not know about new names and tags */
 const MAX_AGE_MS = 24 * 60 * 60 * 1000
 /** Keeps the document below the 1 MiB that Firestore allows */
 const MAX_ENTRIES = 15_000
@@ -31,15 +31,19 @@ const normalize = (text: string) => text.normalize("NFKC").toLowerCase()
 
 const toEntry = (doc: DocumentSnapshot): Entry[] => {
   const publishedAt = doc.get("publishedAt")
-  const names = [doc.get("name"), doc.get("user.name")]
+  const texts = [
+    doc.get("name"),
+    doc.get("user.name"),
+    ...(doc.get("tags") ?? []),
+  ]
   return publishedAt instanceof Timestamp
     ? [
         [
           publishedAt.toMillis(),
           doc.id,
-          names
-            .filter((name) => typeof name === "string")
-            .map((name) => normalize(name).slice(0, MAX_TEXT_LENGTH))
+          texts
+            .filter((text) => typeof text === "string")
+            .map((text) => normalize(text).slice(0, MAX_TEXT_LENGTH))
             .join("\n"),
         ],
       ]
@@ -50,7 +54,7 @@ const loadEntries = async (songs: Query): Promise<Entry[]> => {
   const { docs } = await songs
     .orderBy("publishedAt", "desc")
     .limit(MAX_ENTRIES)
-    .select("name", "user.name", "publishedAt")
+    .select("name", "user.name", "tags", "publishedAt")
     .get()
   return docs.flatMap(toEntry)
 }
@@ -96,8 +100,8 @@ const compare = (
 ) => dateB - dateA || (idA < idB ? 1 : idA > idB ? -1 : 0)
 
 /**
- * Songs with all words of the text in their name or the name of their author,
- * newest first. A page can have fewer songs than asked for.
+ * Songs with all words of the text in their name, their tags or the name of
+ * their author, newest first. A page can have fewer songs than asked for.
  */
 export const searchPublicSongs = async (
   db: Firestore,
