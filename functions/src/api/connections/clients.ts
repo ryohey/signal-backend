@@ -9,7 +9,7 @@ export interface OAuthClient {
 }
 
 /** Where the apps are that can connect */
-export const APP_ORIGINS = ["https://claude.ai", "https://chatgpt.com"]
+const APP_ORIGINS = ["https://claude.ai", "https://chatgpt.com"]
 
 const documentSchema = z.object({
   client_id: z.string(),
@@ -73,7 +73,6 @@ export type ClientLoader = (id: string) => Promise<OAuthClient | null>
  * server does not request addresses that anyone chooses.
  */
 export const createClientLoader = (
-  origins: readonly string[],
   load: typeof fetch = fetch,
 ): ClientLoader => {
   const cache = new Map<string, { client: OAuthClient; expiresAt: number }>()
@@ -83,7 +82,7 @@ export const createClientLoader = (
     if (
       url === null ||
       url.href !== id ||
-      !origins.includes(url.origin) ||
+      !APP_ORIGINS.includes(url.origin) ||
       url.pathname === "/"
     ) {
       return null

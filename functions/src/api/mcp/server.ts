@@ -41,8 +41,6 @@ export interface McpUrls extends OAuthUrls {
   api: string
   /** The page of the editor */
   editor: string
-  /** Where the AI apps are that can connect, see connections/clients.ts */
-  appOrigins: readonly string[]
 }
 
 /** Large enough for the largest song, also with spaces in the JSON */

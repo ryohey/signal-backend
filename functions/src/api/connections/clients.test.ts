@@ -19,7 +19,7 @@ const createLoad = (body: object, status = 200) =>
 
 test("loads the document of an app, and keeps it for a while", async () => {
   const load = createLoad(document)
-  const loadClient = createClientLoader(["https://claude.ai"], load)
+  const loadClient = createClientLoader(load)
   const client = {
     id: ID,
     name: "Claude",
@@ -41,7 +41,7 @@ test.each([
   "claude",
 ])("does not load %s", async (id) => {
   const load = createLoad({ ...document, client_id: id })
-  expect(await createClientLoader(["https://claude.ai"], load)(id)).toBeNull()
+  expect(await createClientLoader(load)(id)).toBeNull()
   expect(load).not.toHaveBeenCalled()
 })
 
@@ -52,7 +52,7 @@ test("refuses a document about another app, and a broken one", async () => {
     createLoad({ client_id: ID }),
     createLoad(document, 404),
   ]) {
-    expect(await createClientLoader(["https://claude.ai"], load)(ID)).toBeNull()
+    expect(await createClientLoader(load)(ID)).toBeNull()
   }
 })
 

@@ -3,7 +3,6 @@ import { getAuth } from "firebase-admin/auth"
 import { getFirestore } from "firebase-admin/firestore"
 import { onRequest } from "firebase-functions/v2/https"
 import { createApp } from "./app.js"
-import { APP_ORIGINS } from "./connections/clients.js"
 import type { McpUrls } from "./mcp/server.js"
 
 const REGION = "us-central1"
@@ -19,13 +18,13 @@ const getUrls = (): McpUrls => {
       ? `http://127.0.0.1:5001/${GCLOUD_PROJECT}/${REGION}/api`
       : undefined)
   if (emulator !== undefined) {
-    const editor = "http://localhost:3000"
+    // Its dev server forwards the same addresses as signalmidi.app
+    const site = "http://localhost:3000"
     return {
       api: emulator,
-      editor: `${editor}/edit`,
-      connect: `${editor}/connect`,
-      issuer: emulator,
-      appOrigins: [...APP_ORIGINS, "http://localhost:4300"],
+      editor: `${site}/edit`,
+      connect: `${site}/connect`,
+      issuer: site,
     }
   }
   return {
@@ -34,7 +33,6 @@ const getUrls = (): McpUrls => {
     connect: `${SITE}/connect`,
     // It forwards the addresses for AI apps, see vercel.json there
     issuer: SITE,
-    appOrigins: APP_ORIGINS,
   }
 }
 

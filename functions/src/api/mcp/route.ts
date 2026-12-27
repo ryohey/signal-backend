@@ -57,8 +57,6 @@ export const createMcpRoutes = (db: Firestore, urls: McpUrls) => {
                 "invalid_token",
                 description,
               ),
-              // Apps that run in a browser can not read it otherwise
-              "Access-Control-Expose-Headers": "WWW-Authenticate",
             },
           )
         if (viewer === "invalid") {

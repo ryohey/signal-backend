@@ -27,7 +27,7 @@ Needs Node 24 (`fnm use` or `nvm use`), pnpm, and Java 21 or later for the emula
   - `tag=` lists the songs with a tag, newest first.
   - `q=` searches in the names of songs and authors and in tags, newest first. New names and tags are found after a day at most. `songs/search.ts` explains how it works.
 - `GET /songs/:id` - One song. Private songs answer 404 to everyone but their owner. Songs that an AI made have no owner, and everyone who knows the ID gets them.
-- `GET /songs/:id/midi` - The MIDI file of the song, with the same rule.
+- `GET /songs/:id/midi` - The MIDI file of the song, with the same rule. The header `Song-Updated-At` has its `updatedAt`.
 - `POST /songs`, `PUT /songs/:id` - Creates or saves a song of the person who signed in, from a form with `name` and `midi`. Both answer with `updatedAt`. Send it as `ifUpdatedAt` with the next `PUT`, which then answers 409 when somebody else saved the song in the meantime.
 - `PUT /songs/:id/details` - Saves the `description` and the `tags` of a song, and answers with them as they were saved. Tags are changed to lower case. Only for the owner.
 - `DELETE /songs/:id`, `POST /songs/:id/publish`, `POST /songs/:id/unpublish` - Only for the owner. Others get 404.
@@ -86,7 +86,9 @@ People can connect their account, once for each app. Then the AI saves new songs
 
 To try it without an AI, run `pnpm emulators` and `npx @modelcontextprotocol/inspector`, and connect to `http://127.0.0.1:5001/signal-9546d/us-central1/api/mcp` (Streamable HTTP).
 
-To try it in ChatGPT or Claude, they have to reach the emulators. Open a tunnel to port 5001, write its address to `functions/.env.local` as `PUBLIC_API_URL=https://<tunnel>/signal-9546d/us-central1/api`, start `pnpm emulators`, and add that address with `/mcp` at the end as a custom connector. To connect an account there, the editor has to run on the same computer (`pnpm dev`). Everyone who knows the address can call the functions while the tunnel is open.
+To try it with an account, also run `pnpm dev` in the signal repository. Its dev server forwards the same addresses as signalmidi.app, so Claude Code can use `http://localhost:3000/mcp`: `claude mcp add --transport http signal-dev http://localhost:3000/mcp`, and then `/mcp` to connect.
+
+To try it in ChatGPT or Claude, they have to reach the emulators. Open a tunnel to port 5001, write its address to `functions/.env.local` as `PUBLIC_API_URL=https://<tunnel>/signal-9546d/us-central1/api`, start `pnpm emulators`, and add that address with `/mcp` at the end as a custom connector. Connecting an account does not work that way, because the addresses for it are on the site. Everyone who knows the address can call the functions while the tunnel is open.
 
 ## Client
 

@@ -220,41 +220,37 @@ export const createOAuthRoutes = (db: Firestore, urls: OAuthUrls) => {
     authorization_response_iss_parameter_supported: true,
   }
 
-  return (
-    new Hono()
-      .get(RESOURCE_METADATA, (c) => c.json(resourceMetadata))
-      .get(`${RESOURCE_METADATA}/mcp`, (c) => c.json(resourceMetadata))
-      .get("/.well-known/oauth-authorization-server", (c) =>
-        c.json(serverMetadata),
-      )
-      // Where apps look when the issuer has a path, as with the emulators
-      .get("/.well-known/openid-configuration", (c) => c.json(serverMetadata))
-      .post("/oauth/token", tokenForm, async (c) => {
-        const request = c.req.valid("form")
-        if (
-          request.resource !== undefined &&
-          request.resource !== getResource(urls)
-        ) {
-          return tokenError(c, "invalid_target", "This is not for signal")
-        }
-        const tokens = await getTokens(db, request)
-        return tokens === null
-          ? tokenError(
-              c,
-              "invalid_grant",
-              "It is not valid anymore. The person has to connect again.",
-            )
-          : c.json(
-              {
-                access_token: tokens.accessToken,
-                refresh_token: tokens.refreshToken,
-                token_type: "Bearer",
-                expires_in: tokens.expiresIn,
-                scope: SCOPE,
-              },
-              200,
-              { "Cache-Control": "no-store" },
-            )
-      })
-  )
+  return new Hono()
+    .get(RESOURCE_METADATA, (c) => c.json(resourceMetadata))
+    .get(`${RESOURCE_METADATA}/mcp`, (c) => c.json(resourceMetadata))
+    .get("/.well-known/oauth-authorization-server", (c) =>
+      c.json(serverMetadata),
+    )
+    .post("/oauth/token", tokenForm, async (c) => {
+      const request = c.req.valid("form")
+      if (
+        request.resource !== undefined &&
+        request.resource !== getResource(urls)
+      ) {
+        return tokenError(c, "invalid_target", "This is not for signal")
+      }
+      const tokens = await getTokens(db, request)
+      return tokens === null
+        ? tokenError(
+            c,
+            "invalid_grant",
+            "It is not valid anymore. The person has to connect again.",
+          )
+        : c.json(
+            {
+              access_token: tokens.accessToken,
+              refresh_token: tokens.refreshToken,
+              token_type: "Bearer",
+              expires_in: tokens.expiresIn,
+              scope: SCOPE,
+            },
+            200,
+            { "Cache-Control": "no-store" },
+          )
+    })
 }

@@ -15,7 +15,6 @@ const app = createApp({
     editor: "https://signal.test/edit",
     connect: "https://signal.test/connect",
     issuer: "https://signal.test",
-    appOrigins: [],
   },
 })
 

@@ -32,7 +32,6 @@ const app = createApp({
     editor: "https://signal.test/edit",
     connect: "https://signal.test/connect",
     issuer: "https://signal.test",
-    appOrigins: [],
   },
   loadClient: async (id) =>
     id === CLIENT ? { id, name: "Claude", redirectUris: [REDIRECT] } : null,
@@ -490,6 +489,10 @@ test("the editor does not save over what the AI changed", async () => {
     })
   }
   expect((await save(updated_at)).status).toBe(409)
+  const file = await app.request(`/songs/${song_id}/midi`, {
+    headers: as("alice"),
+  })
+  expect(file.headers.get("Song-Updated-At")).toBe(edited.updated_at)
   const res = await save(edited.updated_at)
   expect(res.status).toBe(200)
   const saved = (await res.json()) as { updatedAt: string }

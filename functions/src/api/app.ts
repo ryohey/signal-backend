@@ -222,12 +222,18 @@ export const createApp = ({
   auth,
   post = fetch,
   urls,
-  loadClient = createClientLoader(urls.appOrigins),
+  loadClient = createClientLoader(),
 }: Services) =>
   new Hono()
     // People are recognized by a token and not by a cookie, so a page of another
     // origin gains nothing by calling this
-    .use(cors({ origin: "*", maxAge: 86400 }))
+    .use(
+      cors({
+        origin: "*",
+        maxAge: 86400,
+        exposeHeaders: ["Song-Updated-At", "WWW-Authenticate"],
+      }),
+    )
     .get("/songs", publicListQuery, async (c) => {
       const { limit, cursor = null, sort, q, tag } = c.req.valid("query")
       const page = { limit, cursor }
@@ -269,6 +275,8 @@ export const createApp = ({
       }
       return c.body(new Uint8Array(content.midi), 200, {
         "Content-Type": "audio/midi",
+        // The version, for ifUpdatedAt
+        "Song-Updated-At": content.updatedAt,
       })
     })
     .post("/songs/:id/plays", async (c) =>
