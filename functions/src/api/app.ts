@@ -26,7 +26,7 @@ import {
   createSong,
   deleteSong,
   getSong,
-  getSongMidi,
+  getSongContent,
   hideSong,
   listPopularSongs,
   listPopularSongsOfMonth,
@@ -220,15 +220,17 @@ export const createApp = ({ db, auth, post = fetch, urls }: Services) =>
       return c.json(song, 200)
     })
     .get("/songs/:id/midi", viewer(auth), async (c) => {
-      const midi = await getSongMidi(
+      const content = await getSongContent(
         db,
         c.req.param("id"),
         c.var.viewer?.id ?? null,
       )
-      if (midi === null) {
+      if (content === null) {
         return c.json({ error: "Song not found" }, 404)
       }
-      return c.body(new Uint8Array(midi), 200, { "Content-Type": "audio/midi" })
+      return c.body(new Uint8Array(content.midi), 200, {
+        "Content-Type": "audio/midi",
+      })
     })
     .post("/songs/:id/plays", async (c) =>
       (await countPlay(db, c.req.param("id")))

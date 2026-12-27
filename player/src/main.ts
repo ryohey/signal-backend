@@ -13,7 +13,7 @@ import { SongPlayer } from "./SongPlayer"
 type Status = "waiting" | "ready" | "loading" | "playing" | "failed"
 
 /** What the player needs from the answer of create_song and edit_song */
-const draftSchema = z.object({
+const summarySchema = z.object({
   name: z.string(),
   midi_url: z.url(),
   editor_url: z.url(),
@@ -116,15 +116,15 @@ const draw = () => {
 }
 
 const showSong = async (result: unknown) => {
-  const { success, data: draft } = draftSchema.safeParse(result)
+  const { success, data: summary } = summarySchema.safeParse(result)
   if (!success) {
     setStatus("failed", "failed")
     return
   }
-  name.textContent = draft.name || strings.untitled
-  editorUrl = draft.editor_url
+  name.textContent = summary.name || strings.untitled
+  editorUrl = summary.editor_url
   try {
-    const res = await fetch(draft.midi_url)
+    const res = await fetch(summary.midi_url)
     if (!res.ok) {
       throw new Error(`The song answered ${res.status}`)
     }

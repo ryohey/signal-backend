@@ -107,14 +107,15 @@
       "indexes": []
     },
     {
-      "collectionGroup": "drafts",
+      "collectionGroup": "songs",
       "fieldPath": "expiresAt",
       "ttl": true,
       "indexes": []
     },
     {
-      "collectionGroup": "drafts",
-      "fieldPath": "song",
+      "collectionGroup": "songData",
+      "fieldPath": "expiresAt",
+      "ttl": true,
       "indexes": []
     }
   ]

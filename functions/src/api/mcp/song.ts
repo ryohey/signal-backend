@@ -12,8 +12,8 @@ import { z } from "zod"
 /** The largest number that a delta time of a MIDI file can hold */
 export const MAX_TICK = 0x0fffffff
 export const MAX_TRACKS = 256
-/** Notes and events of a song. About as many as fit into a document. */
-export const MAX_ITEMS = 50_000
+/** Notes and events of a song. More do not fit into a document. */
+export const MAX_ITEMS = 200_000
 
 const int = (min: number, max: number) => z.number().int().min(min).max(max)
 const tick = int(0, MAX_TICK)
@@ -26,7 +26,7 @@ const event = <T extends string, F extends z.ZodRawShape>(
   fields: F,
 ) => z.strictObject({ tick, subtype: z.literal(subtype), ...fields })
 
-const eventSchema = z.discriminatedUnion("subtype", [
+export const eventSchema = z.discriminatedUnion("subtype", [
   event("controller", { controllerType: uint7, value: uint7 }),
   event("programChange", { value: uint7 }),
   event("pitchBend", { value: int(0, 16383) }),
@@ -225,7 +225,7 @@ export const countItems = ({ tracks }: Song) =>
   )
 
 /** Where the last note ends, or the last event is */
-export const getLastTick = ({ tracks }: Song) =>
+export const getLastTick = ({ tracks }: Pick<Song, "tracks">) =>
   tracks.reduce((last, { notes, events }) => {
     // Not Math.max(...ticks), which fails with too many of them
     const end = notes.reduce((t, [tick, d]) => Math.max(t, tick + d), last)

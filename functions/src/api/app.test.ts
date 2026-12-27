@@ -5,6 +5,7 @@ import { hc } from "hono/client"
 import { afterAll, beforeEach, expect, test } from "vitest"
 import { type AppType, createApp } from "./app.js"
 import { createSitemapLoader } from "./songs/sitemap.js"
+import { createSharedSong } from "./songs/songs.js"
 
 // Runs against the Firestore emulator, see the test script
 const firebase = initializeApp({ projectId: "demo-signal" })
@@ -867,4 +868,93 @@ test("reads all songs for search engines at most every ten minutes", async () =>
   expect(await listIds()).toEqual(["a"])
   now++
   expect(await listIds()).toEqual([])
+})
+
+/** All fields of the song and of its data */
+const readDocuments = async (id: string) => {
+  const song = await db.doc(`songs/${id}`).get()
+  const data = await song.get("dataRef").get()
+  return { song: song.data(), data: data.data() }
+}
+
+test("only songs without an owner expire, together with their data", async () => {
+  const shared = await createSharedSong(db, { name: "shared", midi })
+  const { song, data } = await readDocuments(shared)
+  expect(song?.userId).toBe("")
+  const days = (song?.expiresAt.toMillis() - Date.now()) / (24 * 60 * 60 * 1000)
+  expect(days).toBeCloseTo(30, 1)
+  expect(data?.expiresAt).toEqual(song?.expiresAt)
+
+  // Somebody opens it in the editor, and saves and publishes it as their own
+  const content = await app.request(`/songs/${shared}/midi`)
+  const form = {
+    name: "mine",
+    midi: new File([new Uint8Array(await content.arrayBuffer())], "song.mid"),
+  }
+  const res = await api.songs.$post({ form }, as("bob"))
+  const { id } = (await res.json()) as { id: string }
+  await api.songs[":id"].publish.$post({ param: { id } }, as("bob"))
+  await api.songs[":id"].$put({ param: { id }, form }, as("bob"))
+  const copy = await readDocuments(id)
+  expect(copy.song).toMatchObject({ userId: "bob", isPublic: true })
+  expect(copy.data).toMatchObject({ userId: "bob", isPublic: true })
+  expect(copy.song).not.toHaveProperty("expiresAt")
+  expect(copy.data).not.toHaveProperty("expiresAt")
+  expect(await readDocuments(shared)).toEqual({ song, data })
+})
+
+test("nobody can change, publish or delete a song without an owner", async () => {
+  await addAdmin()
+  const id = await createSharedSong(db, { name: "shared", midi })
+  const before = await readDocuments(id)
+  const param = { id }
+  const form = { name: "taken", midi: new File([midi], "song.mid") }
+  const route = api.songs[":id"]
+  for (const user of ["bob", "admin"]) {
+    const json = { description: "x", tags: [] }
+    const answers = await Promise.all([
+      route.$put({ param, form }, as(user)),
+      route.details.$put({ param, json }, as(user)),
+      route.publish.$post({ param }, as(user)),
+      route.unpublish.$post({ param }, as(user)),
+      route.$delete({ param }, as(user)),
+      report(id, user),
+    ])
+    expect(answers.map(({ status }) => status)).toEqual(Array(6).fill(404))
+  }
+  expect((await route.hide.$post({ param }, as("admin"))).status).toBe(404)
+  expect((await route.unhide.$post({ param }, as("admin"))).status).toBe(404)
+  expect((await route.plays.$post({ param })).status).toBe(404)
+  expect(await readDocuments(id)).toEqual(before)
+})
+
+test("a song without an owner is in no list", async () => {
+  await addSong("public", { playCount: 1, tags: ["piano"] })
+  await createSharedSong(db, { name: "public shared", midi })
+  for (const query of [
+    {},
+    { sort: "popular" },
+    { sort: "popular-month" },
+    { q: "public" },
+    { tag: "piano" },
+  ] as const) {
+    const { songs } = await list(query)
+    // The song of the month is from 1970
+    const expected =
+      "sort" in query && query.sort === "popular-month" ? [] : ["public"]
+    expect(songs.map(({ id }) => id)).toEqual(expected)
+  }
+  const sitemap = await createSitemapLoader(db)()
+  expect(sitemap.songs.map(({ id }) => id)).toEqual(["public"])
+  expect(sitemap.users.map(({ id }) => id)).toEqual(["alice"])
+  const ofNobody = await app.request("/users//songs", as("bob"))
+  expect(ofNobody.status).toBe(404)
+})
+
+test("a song without an owner outlives the accounts of people", async () => {
+  const id = await createSharedSong(db, { name: "shared", midi })
+  await addSong("own", { userId: "bob" })
+  expect((await api.account.$delete({}, as("bob"))).status).toBe(204)
+  expect((await db.doc("songs/own").get()).exists).toBe(false)
+  expect((await readDocuments(id)).data).toBeDefined()
 })

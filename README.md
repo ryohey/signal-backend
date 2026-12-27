@@ -26,7 +26,7 @@ Needs Node 24 (`fnm use` or `nvm use`), pnpm, and Java 21 or later for the emula
   - `sort=popular` puts the most played songs first, and `sort=popular-month` the most played ones of the last 30 days, on a single page.
   - `tag=` lists the songs with a tag, newest first.
   - `q=` searches in the names of songs and authors and in tags, newest first. New names and tags are found after a day at most. `songs/search.ts` explains how it works.
-- `GET /songs/:id` - One song. Private songs answer 404 to everyone but their owner.
+- `GET /songs/:id` - One song. Private songs answer 404 to everyone but their owner. Songs that an AI made have no owner, and everyone who knows the ID gets them.
 - `GET /songs/:id/midi` - The MIDI file of the song, with the same rule.
 - `POST /songs`, `PUT /songs/:id` - Creates or saves a song of the person who signed in, from a form with `name` and `midi`.
 - `PUT /songs/:id/details` - Saves the `description` and the `tags` of a song, and answers with them as they were saved. Tags are changed to lower case. Only for the owner.
@@ -43,7 +43,6 @@ Needs Node 24 (`fnm use` or `nvm use`), pnpm, and Java 21 or later for the emula
 - `GET /config` - What apps load when they start, without waiting for it. For now only the oldest supported version of the desktop app. It is in `functions/src/api/config.ts`.
 
 - `/mcp` - The entrance for AIs, see "Songs from AIs".
-- `GET /drafts/:id/:name.mid` - The MIDI file of a song that an AI made. Any name works.
 
 Only for administrators. Others get 403.
 
@@ -64,8 +63,10 @@ People can ask ChatGPT, Claude and others for a song, hear it in the conversatio
 
 - `create_song` writes a whole song, `edit_song` changes a part of it, and `get_song` reads it.
 - Songs are JSON (`song.ts`). It has everything that a MIDI file can hold, with the names of the events in the editor. Notes are short arrays, `[tick, duration, noteNumber, velocity]`.
-- Songs are kept as drafts (`drafts`). A draft never changes: every edit makes a new one with its own ID. So a player in a conversation keeps playing the version that it showed, going back is only a matter of the ID, and two edits can not overwrite each other. Who knows the ID can read the draft. Firestore deletes drafts 30 days after they were made.
-- The button "Open in signal" leads to `/edit?open=<address of the MIDI file>`. The editor opens it as a new song, and saving it there makes it a song of the person who is signed in.
+- They are saved like all other songs, in `songs` and `songData`, but have no owner (`createSharedSong` in `songs/songs.ts`). Their `userId` is empty, so nobody can change, publish or delete them, and they are not in lists, the search or the sitemap. Who knows the ID can read them. Firestore deletes them 30 days after they were made, by a TTL policy on `expiresAt`. Songs of people do not have that field, so never add it to one.
+- Every edit makes a new song with its own ID. So a player in a conversation keeps playing the version that it showed, going back is only a matter of the ID, and two edits can not overwrite each other.
+- The AI can also read and edit the published songs of people, by their ID. The original stays as it is, because an edit makes a new song.
+- The button "Open in signal" leads to `/edit?song=<ID>`, like the button of the community pages. The editor opens it as a new song, because it does not belong to the person. Saving it there makes a song of their own, which is not deleted after 30 days.
 - The player synthesizes the sound itself, with the SoundFont that the editor starts with. It has no audio worklet and no WebAssembly, because hosts do not allow them everywhere.
 
 To try it without an AI, run `pnpm emulators` and `npx @modelcontextprotocol/inspector`, and connect to `http://127.0.0.1:5001/signal-9546d/us-central1/api/mcp` (Streamable HTTP).

@@ -1,5 +1,5 @@
 import { deleteApp, initializeApp } from "firebase-admin/app"
-import { getFirestore, type Timestamp } from "firebase-admin/firestore"
+import { getFirestore, Timestamp } from "firebase-admin/firestore"
 import { read } from "midifile-ts"
 import { afterAll, beforeEach, expect, test } from "vitest"
 import { createApp } from "../app.js"
@@ -13,7 +13,10 @@ const app = createApp({
   urls: { api: "https://api.test/api", editor: "https://signal.test/edit" },
 })
 
-beforeEach(() => db.recursiveDelete(db.collection("drafts")))
+beforeEach(async () => {
+  await db.recursiveDelete(db.collection("songs"))
+  await db.recursiveDelete(db.collection("songData"))
+})
 afterAll(() => deleteApp(firebase))
 
 const PROTOCOL = "2025-11-25"
@@ -98,9 +101,9 @@ test("the tools lead to the player, also with an address from before", async () 
 })
 
 test("makes a song that the editor can open", async () => {
-  const { structuredContent: draft, content } = await call("create_song", song)
-  expect(JSON.parse(content[0].text)).toEqual(draft)
-  expect(draft).toMatchObject({
+  const { structuredContent: made, content } = await call("create_song", song)
+  expect(JSON.parse(content[0].text)).toEqual(made)
+  expect(made).toMatchObject({
     name: "Night/朝",
     seconds: 1,
     last_tick: 960,
@@ -110,25 +113,25 @@ test("makes a song that the editor can open", async () => {
     ],
   })
 
-  const editorUrl = new URL(draft.editor_url)
-  expect(editorUrl.origin + editorUrl.pathname).toBe("https://signal.test/edit")
-  const midiUrl = editorUrl.searchParams.get("open") ?? ""
-  expect(midiUrl).toBe(draft.midi_url)
-  expect(decodeURIComponent(midiUrl)).toBe(
-    `https://api.test/api/drafts/${draft.song_id}/Night 朝.mid`,
-  )
+  const { song_id } = made
+  expect(made.editor_url).toBe(`https://signal.test/edit?song=${song_id}`)
+  expect(made.midi_url).toBe(`https://api.test/api/songs/${song_id}/midi`)
 
-  const res = await app.request(midiUrl.replace("https://api.test/api", ""))
-  expect(res.headers.get("Content-Type")).toBe("audio/midi")
-  expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*")
-  expect(read(new Uint8Array(await res.arrayBuffer())).tracks).toHaveLength(2)
-
-  const doc = await db.doc(`drafts/${draft.song_id}`).get()
-  const expiresAt: Timestamp = doc.get("expiresAt")
-  expect((expiresAt.toMillis() - Date.now()) / 86400000).toBeCloseTo(30, 1)
+  // What the editor and the player ask for, without an account
+  const res = await app.request(`/songs/${song_id}`)
+  expect(await res.json()).toMatchObject({
+    id: song_id,
+    name: "Night/朝",
+    isPublic: false,
+    author: { id: "", name: null },
+  })
+  const midi = await app.request(`/songs/${song_id}/midi`)
+  expect(midi.headers.get("Content-Type")).toBe("audio/midi")
+  expect(midi.headers.get("Access-Control-Allow-Origin")).toBe("*")
+  expect(read(new Uint8Array(await midi.arrayBuffer())).tracks).toHaveLength(2)
 })
 
-test("every edit makes a new draft", async () => {
+test("every edit makes a new song", async () => {
   const { structuredContent: first } = await call("create_song", song)
   const { structuredContent: second } = await call("edit_song", {
     song_id: first.song_id,
@@ -153,13 +156,13 @@ test("every edit makes a new draft", async () => {
 })
 
 test("tells the AI what went wrong", async () => {
-  const { structuredContent: draft } = await call("create_song", song)
+  const { structuredContent: made } = await call("create_song", song)
   const expectError = async (name: string, args: object, message: string) => {
     const { isError, content } = await call(name, args)
     expect(isError).toBe(true)
     expect(content[0].text).toContain(message)
   }
-  const { song_id } = draft
+  const { song_id } = made
   await expectError(
     "edit_song",
     { song_id, edits: [{ op: "removeTrack", track: 5 }] },
@@ -171,15 +174,14 @@ test("tells the AI what went wrong", async () => {
     "channel",
   )
   for (const song_id of ["missing", "__id__", "a/b", "x".repeat(20)]) {
-    await expectError("get_song", { song_id }, "no draft")
+    await expectError("get_song", { song_id }, "no song")
   }
-  expect((await app.request("/drafts/missing/a.mid")).status).toBe(404)
   // A song that was not made is not left behind
-  expect((await db.collection("drafts").get()).size).toBe(1)
+  expect((await db.collection("songs").get()).size).toBe(1)
 })
 
 test("refuses what is too large", async () => {
-  const notes = Array.from({ length: 70_000 }, (_, i) => [i, 1, 60, 100])
+  const notes = Array.from({ length: 130_000 }, (_, i) => [i * 200, 1, 60, 9])
   const tracks = [{ channel: 0, notes }]
   const { isError, content } = await call("create_song", { name: "", tracks })
   expect(isError).toBe(true)
@@ -192,7 +194,7 @@ test("refuses what is too large", async () => {
   const { song_id } = long
   const all = await call("get_song", { song_id })
   expect(all.content[0].text).toContain("shorter range")
-  expect((await call("get_song", { song_id, to: 100 })).isError).toBeFalsy()
+  expect((await call("get_song", { song_id, to: 20_000 })).isError).toBeFalsy()
 })
 
 test("keeps no connection open", async () => {
@@ -200,4 +202,57 @@ test("keeps no connection open", async () => {
     headers: { Accept: "text/event-stream" },
   })
   expect(res.status).toBe(405)
+})
+
+test("reads and edits a copy of a published song, but no private one", async () => {
+  const { structuredContent: made } = await call("create_song", song)
+  const midi = await app.request(`/songs/${made.song_id}/midi`)
+  const data = new Uint8Array(await midi.arrayBuffer())
+  const now = Timestamp.now()
+  const addSong = async (id: string, isPublic: boolean) => {
+    const dataRef = db.doc(`songData/${id}`)
+    const common = { userId: "alice", isPublic, createdAt: now, updatedAt: now }
+    await dataRef.set({ ...common, data })
+    await db.doc(`songs/${id}`).set({ ...common, name: "Hers", dataRef })
+  }
+  const published = "p".repeat(20)
+  const secret = "s".repeat(20)
+  await addSong(published, true)
+  await addSong(secret, false)
+
+  const { content } = await call("get_song", { song_id: published })
+  expect(JSON.parse(content[0].text)).toMatchObject({
+    name: "Hers",
+    tracks: [{}, { name: "Piano", notes: song.tracks[1]?.notes }],
+  })
+  const before = await db.doc(`songData/${published}`).get()
+  const edits = [{ op: "transform", tracks: [1], transpose: 1 }]
+  const { structuredContent: copy } = await call("edit_song", {
+    song_id: published,
+    edits,
+  })
+  expect(copy.name).toBe("Hers")
+  expect((await db.doc(`songs/${copy.song_id}`).get()).get("userId")).toBe("")
+  expect((await db.doc(`songData/${published}`).get()).data()).toEqual(
+    before.data(),
+  )
+
+  for (const [name, args] of [
+    ["get_song", { song_id: secret }],
+    ["edit_song", { song_id: secret, edits }],
+  ] as const) {
+    const { isError, content } = await call(name, args)
+    expect(isError).toBe(true)
+    expect(content[0].text).toContain("no song")
+  }
+})
+
+test("explains when a published song is no MIDI file", async () => {
+  const id = "b".repeat(20)
+  const now = Timestamp.now()
+  const common = { userId: "", createdAt: now, updatedAt: now }
+  const dataRef = db.doc(`songData/${id}`)
+  await dataRef.set({ ...common, data: new Uint8Array([1, 2, 3]) })
+  await db.doc(`songs/${id}`).set({ ...common, name: "Broken", dataRef })
+  expect((await call("get_song", { song_id: id })).isError).toBe(true)
 })

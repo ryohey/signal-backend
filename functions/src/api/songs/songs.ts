@@ -10,7 +10,7 @@ import {
 } from "firebase-admin/firestore"
 import { isAdmin } from "../admin/admins.js"
 import { type Cursor, encodeCursor } from "./cursor.js"
-import { songDataSchema, songSchema } from "./schema.js"
+import { NO_OWNER, songDataSchema, songSchema } from "./schema.js"
 
 export interface Song {
   id: string
@@ -54,7 +54,7 @@ const toSong = (doc: DocumentSnapshot): Song | null => {
 const canRead = (
   { isPublic, userId }: { isPublic?: boolean | null; userId: string },
   viewerId: string | null,
-) => isPublic === true || userId === viewerId
+) => isPublic === true || userId === viewerId || userId === NO_OWNER
 
 export interface Page {
   limit: number
@@ -103,7 +103,8 @@ export const listSongsWithTag = (db: Firestore, tag: string, page: Page) =>
 export const listPopularSongs = (db: Firestore, page: Page) =>
   listSongs(publicSongs(db), "playCount", page)
 
-const MONTH_MS = 30 * 24 * 60 * 60 * 1000
+const DAY_MS = 24 * 60 * 60 * 1000
+const MONTH_MS = 30 * DAY_MS
 /** Far more than people publish in a month. Limits what a request costs. */
 const MAX_SONGS_OF_MONTH = 500
 
@@ -206,11 +207,16 @@ const getDataRef = (song: DocumentSnapshot): DocumentReference | null => {
     : null
 }
 
-export const getSongMidi = async (
+export interface SongContent {
+  name: string
+  midi: Uint8Array
+}
+
+export const getSongContent = async (
   db: Firestore,
   id: string,
   viewerId: string | null,
-): Promise<Uint8Array | null> => {
+): Promise<SongContent | null> => {
   const doc = await db.collection("songs").doc(id).get()
   const song = songSchema.safeParse(doc.data())
   if (!song.success) {
@@ -233,21 +239,16 @@ export const getSongMidi = async (
   if (!data.success || !canRead(data.data, readerId)) {
     return null
   }
-  return data.data.data
+  return { name: song.data.name, midi: data.data.data }
 }
 
-export interface SongContent {
-  name: string
-  midi: Uint8Array
-}
-
-export const createSong = async (
+const addSong = async (
   db: Firestore,
-  userId: string,
+  owner: { userId: string; expiresAt?: Timestamp },
   { name, midi }: SongContent,
 ): Promise<string> => {
   const now = Timestamp.now()
-  const common = { userId, createdAt: now, updatedAt: now }
+  const common = { ...owner, createdAt: now, updatedAt: now }
   const ref = db.collection("songs").doc()
   const dataRef = db.collection("songData").doc()
   await db
@@ -257,6 +258,33 @@ export const createSong = async (
     .commit()
   return ref.id
 }
+
+export const createSong = (
+  db: Firestore,
+  userId: string,
+  content: SongContent,
+) => addSong(db, { userId }, content)
+
+/** Firestore deletes shared songs then, see firestore.indexes.json */
+export const KEEP_SHARED_SONGS_DAYS = 30
+
+/**
+ * Saves a song for somebody who has no account, or is not signed in. Everyone
+ * who knows its ID can read it, but it is in no list. It never changes, because
+ * only an owner can change a song. The editor opens it as a new song, like the
+ * public songs of others, and saving it there makes a copy that stays.
+ */
+export const createSharedSong = (db: Firestore, content: SongContent) =>
+  addSong(
+    db,
+    {
+      userId: NO_OWNER,
+      expiresAt: Timestamp.fromMillis(
+        Date.now() + KEEP_SHARED_SONGS_DAYS * DAY_MS,
+      ),
+    },
+    content,
+  )
 
 interface OwnSong {
   ref: DocumentReference

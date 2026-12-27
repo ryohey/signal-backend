@@ -1,7 +1,8 @@
-import { type AnyEvent, read } from "midifile-ts"
+import { type AnyEvent, read, write } from "midifile-ts"
 import { describe, expect, test } from "vitest"
 import { z } from "zod"
 import { EditError, editSong, editsSchema } from "./edit.js"
+import { songFromMidi } from "./fromMidi.js"
 import {
   getLastTick,
   normalizeSong,
@@ -392,5 +393,137 @@ describe("edits", () => {
       }) as const
     const edits = Array.from({ length: 17 }, (_, i) => double(i))
     expect(() => edit(createSong(), ...edits)).toThrow("are possible")
+  })
+})
+
+describe("reading a MIDI file", () => {
+  const readBack = (song: Song) => songFromMidi(song.name, songToMidi(song))
+
+  test("gives back the same song", () => {
+    const song = parse({
+      name: "朝の歌",
+      timebase: 960,
+      loop: { begin: 960, end: 1920 },
+      tracks: [
+        {
+          events: [
+            ...[90, 61.7, 133.333, 999.5, 4].map((bpm, i) => ({
+              tick: i * 960,
+              subtype: "setTempo" as const,
+              bpm,
+            })),
+            { tick: 0, subtype: "timeSignature", numerator: 7, denominator: 8 },
+            { tick: 0, subtype: "keySignature", key: -3, scale: 1 },
+            { tick: 960, subtype: "marker", text: "サビ" },
+            { tick: 0, subtype: "copyrightNotice", text: "© écran" },
+          ],
+        },
+        {
+          name: "ピアノ",
+          channel: 3,
+          color: "#12abef",
+          notes: [
+            [0, 960, 60, 100],
+            [960, 1, 60, 1],
+            [960, 480, 64, 127],
+          ],
+          events: [
+            { tick: 0, subtype: "controller", controllerType: 0, value: 8 },
+            { tick: 0, subtype: "programChange", value: 4 },
+            { tick: 0, subtype: "sysEx", data: [0x7e, 0x7f, 9, 1, 0xf7] },
+            { tick: 5, subtype: "pitchBend", value: 16383 },
+            { tick: 6, subtype: "channelAftertouch", amount: 3 },
+            { tick: 7, subtype: "noteAftertouch", noteNumber: 60, amount: 9 },
+            { tick: 960, subtype: "lyrics", text: "あ" },
+            { tick: 961, subtype: "sequencerSpecific", data: [1, 2, 3] },
+          ],
+        },
+        {
+          name: "Empty",
+          channel: 9,
+          events: [{ tick: 0, subtype: "programChange", value: 0 }],
+        },
+      ],
+    })
+    expect(readBack(song)).toEqual(song)
+  })
+
+  const text = (subtype: "trackName" | "text" | "marker", text: string) =>
+    ({ deltaTime: 0, type: "meta", subtype, text }) as const
+  const note = (channel: number, noteNumber = 60) =>
+    [
+      {
+        deltaTime: 0,
+        type: "channel",
+        subtype: "noteOn",
+        channel,
+        noteNumber,
+        velocity: 90,
+      },
+      {
+        deltaTime: 10,
+        type: "channel",
+        subtype: "noteOff",
+        channel,
+        noteNumber,
+        velocity: 0,
+      },
+    ] as const
+
+  test("keeps tracks that have no channel as texts", () => {
+    const { name, tracks } = songFromMidi(
+      "Title",
+      write([
+        [text("trackName", "Old title")],
+        [text("trackName", "Lead"), ...note(2)],
+        [text("trackName", "Written by Alice")],
+      ]),
+    )
+    expect(name).toBe("Title")
+    expect(tracks).toMatchObject([
+      {
+        notes: [],
+        events: [{ tick: 0, subtype: "text", text: "Written by Alice" }],
+      },
+      { name: "Lead", channel: 2, notes: [[0, 10, 60, 90]] },
+    ])
+    expect(tracks).toHaveLength(2)
+  })
+
+  test("splits a file with a single track by channel", () => {
+    const file = write([[...note(9), ...note(1, 62)]])
+    // The format is the second number of the header
+    file[9] = 0
+    expect(songFromMidi("", file).tracks).toMatchObject([
+      { notes: [] },
+      { channel: 1, notes: [[10, 10, 62, 90]] },
+      { channel: 9, notes: [[0, 10, 60, 90]] },
+    ])
+  })
+
+  test("reads the texts of old files", () => {
+    // 朝のうた in Shift_JIS, and é in Latin-1
+    const japanese = "\x92\xa9\x82\xcc\x82\xa4\x82\xbd"
+    const { tracks } = songFromMidi(
+      "",
+      write([[text("text", japanese), text("text", "\xe9cran")], [...note(0)]]),
+    )
+    expect(tracks[0]?.events).toMatchObject([
+      { text: "朝のうた" },
+      { text: "écran" },
+    ])
+  })
+
+  test("takes the end of the song for a loop without an end", () => {
+    const { loop, tracks } = songFromMidi(
+      "",
+      write([[text("marker", "LoopStart")], [...note(0), ...note(0)]]),
+    )
+    expect(loop).toEqual({ begin: 0, end: 20 })
+    expect(tracks[0]?.events).toEqual([])
+  })
+
+  test("refuses what is no MIDI file", () => {
+    expect(() => songFromMidi("", new Uint8Array([1, 2, 3]))).toThrow()
   })
 })
