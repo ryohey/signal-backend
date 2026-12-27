@@ -105,6 +105,10 @@ export const listPopularSongs = (db: Firestore, page: Page) =>
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const MONTH_MS = 30 * DAY_MS
+
+const inDays = (days: number) =>
+  Timestamp.fromMillis(Date.now() + days * DAY_MS)
+
 /** Far more than people publish in a month. Limits what a request costs. */
 const MAX_SONGS_OF_MONTH = 500
 
@@ -212,11 +216,18 @@ export interface SongContent {
   midi: Uint8Array
 }
 
+export interface StoredSong extends SongContent {
+  userId: string
+  updatedAt: string
+  /** Where the MIDI file is, for createPreview */
+  dataRef: DocumentReference
+}
+
 export const getSongContent = async (
   db: Firestore,
   id: string,
   viewerId: string | null,
-): Promise<SongContent | null> => {
+): Promise<StoredSong | null> => {
   const doc = await db.collection("songs").doc(id).get()
   const song = songSchema.safeParse(doc.data())
   if (!song.success) {
@@ -239,14 +250,27 @@ export const getSongContent = async (
   if (!data.success || !canRead(data.data, readerId)) {
     return null
   }
-  return { name: song.data.name, midi: data.data.data }
+  return {
+    name: song.data.name,
+    midi: data.data.data,
+    userId,
+    updatedAt: song.data.updatedAt.toDate().toISOString(),
+    dataRef,
+  }
+}
+
+/** What is known about a song after it was saved */
+export interface SavedSong {
+  id: string
+  /** Changes with every save. See updateSong. */
+  updatedAt: string
 }
 
 const addSong = async (
   db: Firestore,
   owner: { userId: string; expiresAt?: Timestamp },
   { name, midi }: SongContent,
-): Promise<string> => {
+): Promise<SavedSong> => {
   const now = Timestamp.now()
   const common = { ...owner, createdAt: now, updatedAt: now }
   const ref = db.collection("songs").doc()
@@ -256,7 +280,7 @@ const addSong = async (
     .create(dataRef, { ...common, data: midi })
     .create(ref, { ...common, name, dataRef })
     .commit()
-  return ref.id
+  return { id: ref.id, updatedAt: now.toDate().toISOString() }
 }
 
 export const createSong = (
@@ -279,22 +303,23 @@ export const createSharedSong = (db: Firestore, content: SongContent) =>
     db,
     {
       userId: NO_OWNER,
-      expiresAt: Timestamp.fromMillis(
-        Date.now() + KEEP_SHARED_SONGS_DAYS * DAY_MS,
-      ),
+      expiresAt: inDays(KEEP_SHARED_SONGS_DAYS),
     },
     content,
   )
 
-interface OwnSong {
+export interface OwnSong {
   ref: DocumentReference
+  name: string
+  isPublic: boolean
+  updatedAt: string | null
   /** null when the data is gone, or belongs to somebody else */
   dataRef: DocumentReference | null
   isHidden: boolean
 }
 
 /** Returns null when there is no such song, or it belongs to somebody else */
-const getOwnSong = async (
+export const getOwnSong = async (
   db: Firestore,
   transaction: Transaction,
   id: string,
@@ -305,35 +330,52 @@ const getOwnSong = async (
   if (song.get("userId") !== userId) {
     return null
   }
-  const isHidden = song.get("hiddenAt") != null
+  const updatedAt = song.get("updatedAt")
+  const common = {
+    ref,
+    name: String(song.get("name") ?? ""),
+    isPublic: song.get("isPublic") === true,
+    updatedAt:
+      updatedAt instanceof Timestamp ? updatedAt.toDate().toISOString() : null,
+    isHidden: song.get("hiddenAt") != null,
+  }
   const dataRef = getDataRef(song)
   if (
     dataRef === null ||
     (await transaction.get(dataRef)).get("userId") !== userId
   ) {
-    return { ref, dataRef: null, isHidden }
+    return { ...common, dataRef: null }
   }
-  return { ref, dataRef, isHidden }
+  return { ...common, dataRef }
 }
 
 // The functions below return false when the song can not be changed, because
 // there is none or it belongs to somebody else
 
+/**
+ * Somebody who knows only an older version would undo what was saved in the
+ * meantime. With ifUpdatedAt, the song is only saved over that version.
+ * Editors from before it was there leave it out.
+ */
 export const updateSong = (
   db: Firestore,
   id: string,
   userId: string,
   { name, midi }: SongContent,
-): Promise<boolean> =>
+  ifUpdatedAt?: string,
+): Promise<SavedSong | false | "changed"> =>
   db.runTransaction(async (transaction) => {
     const song = await getOwnSong(db, transaction, id, userId)
     if (song === null || song.dataRef === null) {
       return false
     }
+    if (ifUpdatedAt !== undefined && song.updatedAt !== ifUpdatedAt) {
+      return "changed"
+    }
     const updatedAt = Timestamp.now()
     transaction.update(song.ref, { name, updatedAt })
     transaction.update(song.dataRef, { data: midi, updatedAt })
-    return true
+    return { id, updatedAt: updatedAt.toDate().toISOString() }
   })
 
 export const publishSong = (
@@ -388,6 +430,16 @@ export const deleteSong = (
     const song = await getOwnSong(db, transaction, id, userId)
     if (song === null) {
       return false
+    }
+    const versions = await transaction.get(
+      db
+        .collection("songData")
+        .where("userId", "==", userId)
+        .where("versionOf", "==", id)
+        .select(),
+    )
+    for (const version of versions.docs) {
+      transaction.delete(version.ref)
     }
     transaction.delete(song.ref)
     if (song.dataRef !== null) {
