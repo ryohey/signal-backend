@@ -171,6 +171,7 @@ describe("reading a document", () => {
     "connections/a",
     "oauthTokens/a",
     "previews/a",
+    "settings/review",
   ])("keeps %s to the API", async (path) => {
     await env.withSecurityRulesDisabled((context) =>
       setDoc(doc(context.firestore(), path), { userId: "other" }),

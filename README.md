@@ -84,6 +84,16 @@ People can connect their account, once for each app. Then the AI saves new songs
 - **Old versions:** `edit_song` keeps the version from before for 30 days (`songs/versions.ts`), as a document in `songData` that the song does not point to anymore.
 - **Two at once:** the AI does not change a song that was saved since it read it, and the editor does not save over a version that it does not know (`ifUpdatedAt`).
 
+- **Player:** it can not sign in, so for a private song it gets an address that nobody can guess (`songs/previews.ts`). The address ends after 30 days, or with the connection of the app.
+
+#### The account for reviews
+
+ChatGPT and Claude test the app before it gets into their stores, with an account that needs no code from a phone or a mailbox. So one account, `store-review`, has a password. An owner of the project runs `bash scripts/setup-review.sh` in [Cloud Shell](https://shell.cloud.google.com), which prints a new password and stores its hash in Firestore (`settings/review`). As long as there is one, `/connect` has a small button for it.
+
+- Do not turn on the sign-in with passwords of Firebase for this. Anyone could make accounts then, also with the email address of somebody else.
+- The first sign-in makes the account. Use it to save some songs there, because the stores ask for an account with content.
+- To close it, delete the document `settings/review`. Who is signed in already stays signed in, until the account is deleted in Authentication.
+
 To try it without an AI, run `pnpm emulators` and `npx @modelcontextprotocol/inspector`, and connect to `http://127.0.0.1:5001/signal-9546d/us-central1/api/mcp` (Streamable HTTP).
 
 To try it with an account, also run `pnpm dev` in the signal repository. Its dev server forwards the same addresses as signalmidi.app, so Claude Code can use `http://localhost:3000/mcp`: `claude mcp add --transport http signal-dev http://localhost:3000/mcp`, and then `/mcp` to connect.

@@ -6,6 +6,7 @@ import {
 } from "@modelcontextprotocol/server"
 import type { Firestore } from "firebase-admin/firestore"
 import { z } from "zod"
+import type { ConnectedApp } from "../connections/connections.js"
 import { createChallenge, type OAuthUrls, SCOPE } from "../connections/oauth.js"
 import { MAX_MIDI_BYTES } from "../midi/midi.js"
 import { decodeCursor } from "../songs/cursor.js"
@@ -211,8 +212,9 @@ const createServer = (
   db: Firestore,
   urls: McpUrls,
   player: PlayerPage,
-  userId: string | null,
+  app: ConnectedApp | null,
 ) => {
+  const userId = app?.userId ?? null
   const server = new McpServer(
     { name: "signal", title: "signal", version: "1.0.0" },
     { instructions: INSTRUCTIONS },
@@ -230,11 +232,11 @@ const createServer = (
   const answerWithPreview = async (
     saved: SavedSong & { previousVersion?: string },
     song: Song,
-    owner: string,
+    owner: ConnectedApp,
   ) => {
-    const stored = await getSongContent(db, saved.id, owner)
+    const stored = await getSongContent(db, saved.id, owner.userId)
     if (stored === null) {
-      return songNotFound(owner)
+      return songNotFound(owner.userId)
     }
     const preview = await createPreview(db, owner, stored.dataRef)
     return answer(
@@ -253,14 +255,15 @@ const createServer = (
       return fail("The song is too large. Leave out some notes or events.")
     }
     const content = { name: song.name, midi }
-    if (userId === null) {
+    if (app === null) {
       const saved = await createSharedSong(db, content)
       const midiUrl = `${urls.api}/songs/${saved.id}/midi`
       return answer({ ...saved, isOwn: false, midiUrl }, song)
     }
+    const { userId } = app
     if (source === undefined || source.stored.userId !== userId) {
       const saved = await createSong(db, userId, content)
-      return answerWithPreview(saved, song, userId)
+      return answerWithPreview(saved, song, app)
     }
     const { id, stored } = source
     const saved = await replaceSong(db, id, userId, content, stored.updatedAt)
@@ -270,7 +273,7 @@ const createServer = (
       case "changed":
         return songChanged()
       default:
-        return answerWithPreview(saved, song, userId)
+        return answerWithPreview(saved, song, app)
     }
   }
 
@@ -442,7 +445,7 @@ const createServer = (
       _meta: { ...playerMeta, ...WITH_ACCOUNT },
     },
     async ({ song_id, version }) => {
-      if (userId === null) {
+      if (app === null || userId === null) {
         return askToConnect(urls)
       }
       const saved =
@@ -457,7 +460,7 @@ const createServer = (
       const loaded = await loadSong(db, song_id, userId)
       return loaded === null
         ? songNotFound(userId)
-        : answerWithPreview(saved, loaded.song, userId)
+        : answerWithPreview(saved, loaded.song, app)
     },
   )
 
@@ -505,13 +508,13 @@ const createServer = (
 
 /**
  * The entrance for ChatGPT, Claude and others (Model Context Protocol). It
- * keeps nothing between requests, so any instance can answer. userId is the
- * person who connected their account, or null.
+ * keeps nothing between requests, so any instance can answer. `app` is null when
+ * the person has not connected their account.
  */
 export const createMcpFetch = async (db: Firestore, urls: McpUrls) => {
   const player = await loadPlayerPage()
-  return (request: Request, userId: string | null) =>
-    createMcpHandler(() => createServer(db, urls, player, userId), {
+  return (request: Request, app: ConnectedApp | null) =>
+    createMcpHandler(() => createServer(db, urls, player, app), {
       maxRequestBodySize: MAX_REQUEST_BYTES,
       // The tools never change while it runs, and an open connection would cost
       // money the whole time

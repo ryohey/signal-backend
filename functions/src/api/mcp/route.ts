@@ -75,7 +75,7 @@ export const createMcpRoutes = (db: Firestore, urls: McpUrls) => {
             return refuse("Connect your account of signal")
           }
         }
-        return mcpFetch(c.req.raw, viewer?.userId ?? null)
+        return mcpFetch(c.req.raw, viewer)
       })
       // Private songs for the player, see songs/previews.ts
       .get("/previews/:id", async (c) => {

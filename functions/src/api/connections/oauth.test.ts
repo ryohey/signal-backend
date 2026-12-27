@@ -26,6 +26,7 @@ const app = createApp({
         name: "",
       }) as unknown as DecodedIdToken,
     deleteUser: async () => {},
+    createCustomToken: async (uid) => `sign-in-${uid}`,
   },
   urls: {
     api: "https://api.test/api",
@@ -43,6 +44,7 @@ const COLLECTIONS = [
   "connections",
   "oauthTokens",
   "previews",
+  "settings",
 ]
 
 beforeEach(async () => {
@@ -199,6 +201,7 @@ test("shows who asks, and sends the person back", async () => {
     host: "claude.ai",
     isLocal: false,
     redirectHost: "claude.ai",
+    hasReviewSignIn: false,
     cancelUrl: `${REDIRECT}?error=access_denied&state=a%26b%3Dc&iss=https%3A%2F%2Fsignal.test`,
   })
 
@@ -509,4 +512,74 @@ test("deletes connections and tokens with the account", async () => {
     expect((await db.collection(name).get()).size).toBe(0)
   }
   expect((await callMcp(token, "create_song", song)).status).toBe(401)
+})
+
+test("the songs in a conversation can not be played after the access ended", async () => {
+  const song = { name: "Private", tracks: [{ notes: [[0, 480, 60, 100]] }] }
+  const alice = await connect("alice")
+  const bob = await connect("bob")
+  const play = async (token: string) => {
+    const result = await call(token, "create_song", song)
+    const { pathname } = new URL(result.structuredContent.midi_url)
+    return async () => (await app.request(pathname.replace("/api", ""))).status
+  }
+  const playOfAlice = await play(alice.access_token)
+  const playOfBob = await play(bob.access_token)
+  expect(await playOfAlice()).toBe(200)
+
+  const [connection] = await listConnections("alice")
+  const { status } = await app.request(`/connections/${connection?.id}`, {
+    method: "DELETE",
+    headers: as("alice"),
+  })
+  expect(status).toBe(204)
+  expect(await playOfAlice()).toBe(404)
+  expect(await playOfBob()).toBe(200)
+})
+
+const signInForReview = async (body: object) => {
+  const res = await app.request("/review-sign-in", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  })
+  return { status: res.status, body: await res.json() }
+}
+
+test("reviewers sign in to one account with the password", async () => {
+  const password = "1234567890abcdef"
+  const settings = db.doc("settings/review")
+  const isOffered = async () => {
+    const query = new URLSearchParams(accessRequest).toString()
+    const res = await app.request(`/access-requests?${query}`)
+    return ((await res.json()) as { hasReviewSignIn: boolean }).hasReviewSignIn
+  }
+
+  // Not before somebody set a password
+  expect((await signInForReview({ password })).status).toBe(403)
+  expect(await isOffered()).toBe(false)
+  for (const passwordHash of ["", null, password]) {
+    await settings.set({ passwordHash })
+    expect((await signInForReview({ password: "" })).status).toBe(403)
+    expect((await signInForReview({ password })).status).toBe(403)
+  }
+
+  const passwordHash = createHash("sha256").update(password).digest("hex")
+  await settings.set({ passwordHash })
+  expect(await isOffered()).toBe(true)
+  expect(await signInForReview({ password, uid: "alice" })).toEqual({
+    status: 201,
+    body: { token: "sign-in-store-review" },
+  })
+  for (const wrong of [
+    { password: `${password}0` },
+    { password: passwordHash },
+    { password: null },
+    {},
+  ]) {
+    expect((await signInForReview(wrong)).status).toBe(403)
+  }
+
+  await settings.delete()
+  expect((await signInForReview({ password })).status).toBe(403)
 })

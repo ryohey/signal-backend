@@ -4,9 +4,10 @@ import { type Context, Hono } from "hono"
 import { z } from "zod"
 import { type ClientLoader, isLoopback, isRedirectUriOf } from "./clients.js"
 import {
+  type ConnectedApp,
   createCode,
   exchangeCode,
-  getUserIdOfToken,
+  getAppOfToken,
   refreshTokens,
   type Tokens,
 } from "./connections.js"
@@ -34,17 +35,16 @@ export const createChallenge = (
 ) =>
   `Bearer resource_metadata="${issuer}${RESOURCE_METADATA}/mcp", scope="${SCOPE}", error="${error}", error_description="${description}"`
 
-/** The person who allowed the access, "invalid", or null without a token */
+/** The app and the person who allowed the access, "invalid", or null without a token */
 export const authenticate = async (
   db: Firestore,
   header: string | undefined,
-): Promise<{ userId: string } | "invalid" | null> => {
+): Promise<ConnectedApp | "invalid" | null> => {
   const token = header?.match(/^Bearer +(\S+)$/i)?.[1]
   if (token === undefined) {
     return null
   }
-  const userId = await getUserIdOfToken(db, token)
-  return userId === null ? "invalid" : { userId }
+  return (await getAppOfToken(db, token)) ?? "invalid"
 }
 
 /** What the app put into the address of the page `connect` */

@@ -25,6 +25,7 @@ import {
   reportSchema,
   reportSong,
 } from "./reports/reports.js"
+import { isReviewOpen, signInForReview } from "./review/review.js"
 import { decodeCursor } from "./songs/cursor.js"
 import { detailsSchema, saveDetails, tagSchema } from "./songs/details.js"
 import { searchPublicSongs } from "./songs/search.js"
@@ -55,7 +56,7 @@ import {
 
 export interface Services {
   db: Firestore
-  auth: Pick<Auth, "verifyIdToken" | "deleteUser">
+  auth: Pick<Auth, "verifyIdToken" | "deleteUser" | "createCustomToken">
   /** Sends notices to Discord. Tests replace it. */
   post?: typeof fetch
   urls: McpUrls
@@ -196,6 +197,13 @@ const accessRequestQuery = zValidator(
     result.success
       ? undefined
       : c.json({ error: z.prettifyError(result.error) }, 400),
+)
+
+const reviewSignInJson = zValidator(
+  "json",
+  z.object({ password: z.string().max(200) }),
+  (result, c) =>
+    result.success ? undefined : c.json({ error: "Wrong password" }, 403),
 )
 
 const accessRequestJson = zValidator(
@@ -441,7 +449,10 @@ export const createApp = ({
       const description = await describeRequest(urls, loadClient, request)
       return description === null
         ? c.json({ error: "Unknown app" }, 400)
-        : c.json(description, 200)
+        : c.json(
+            { ...description, hasReviewSignIn: await isReviewOpen(db) },
+            200,
+          )
     })
     .post("/access-requests", signedIn(auth), accessRequestJson, async (c) => {
       const request = c.req.valid("json")
@@ -455,6 +466,13 @@ export const createApp = ({
       return url === null
         ? c.json({ error: "Unknown app" }, 400)
         : c.json({ url }, 201)
+    })
+    .post("/review-sign-in", reviewSignInJson, async (c) => {
+      const { password } = c.req.valid("json")
+      const token = await signInForReview(db, auth, password)
+      return token === null
+        ? c.json({ error: "Wrong password" }, 403)
+        : c.json({ token }, 201)
     })
     // Not in the types of the client, because only AI apps call them
     .route("/", createOAuthRoutes(db, urls) as Hono)

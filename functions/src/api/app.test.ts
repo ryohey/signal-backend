@@ -40,6 +40,7 @@ const app = createApp({
     deleteUser: async (uid) => {
       deletedAccounts.push(uid)
     },
+    createCustomToken: async (uid) => `sign-in-${uid}`,
   },
 })
 const api = hc<AppType>("http://localhost", {

@@ -221,13 +221,21 @@ export const refreshTokens = async (
   return endIfStolen(db, result)
 }
 
-/** The person that an access token belongs to, or null when it is not valid */
-export const getUserIdOfToken = async (
+/** The app that a person connected */
+export interface ConnectedApp {
+  userId: string
+  clientId: string
+}
+
+/** Who shows an access token, or null when it is not valid */
+export const getAppOfToken = async (
   db: Firestore,
   accessToken: string,
-): Promise<string | null> =>
-  parseToken(await tokensOf(db).doc(hash(accessToken)).get(), "access")
-    ?.userId ?? null
+): Promise<ConnectedApp | null> => {
+  const ref = tokensOf(db).doc(hash(accessToken))
+  const token = parseToken(await ref.get(), "access")
+  return token && { userId: token.userId, clientId: token.clientId }
+}
 
 export const listConnections = async (
   db: Firestore,
@@ -265,11 +273,18 @@ export const endConnection = async (
   }
   // First, because no new tokens are made without it
   await ref.delete()
-  const { docs } = await tokensOf(db)
-    .where("userId", "==", userId)
-    .where("clientId", "==", doc.get("clientId"))
-    .select()
-    .get()
+  const snapshots = await Promise.all(
+    // With the previews, the songs in old conversations can not be played
+    // anymore
+    [tokensOf(db), db.collection("previews")].map((collection) =>
+      collection
+        .where("userId", "==", userId)
+        .where("clientId", "==", doc.get("clientId"))
+        .select()
+        .get(),
+    ),
+  )
+  const docs = snapshots.flatMap(({ docs }) => docs)
   const writer = db.bulkWriter()
   const deletions = Promise.all(docs.map(({ ref }) => writer.delete(ref)))
   await Promise.all([deletions, writer.close()])
