@@ -1,4 +1,3 @@
-import tonejsMidi from "@tonejs/midi"
 import axios from "axios"
 import {
   type DocumentSnapshot,
@@ -6,10 +5,8 @@ import {
   type Firestore,
   Timestamp,
 } from "firebase-admin/firestore"
+import { read } from "midifile-ts"
 import { createRestrictedAgents, isPublicAddress } from "./publicAgents.js"
-
-// A CommonJS module, whose names can not be imported
-const { Midi } = tonejsMidi
 
 // Firestore documents hold 1 MiB, with some room for the other fields
 export const MAX_MIDI_BYTES = 1024 * 1024 - 4096
@@ -68,8 +65,9 @@ export const loadMidiFile = async (
     maxContentLength: MAX_MIDI_BYTES,
     timeout: 30_000,
   })
-  // Throws when it can not be read
-  new Midi(data)
+  // Throws when it can not be read. The editor reads it with the same library.
+  // Others match the notes too, which takes minutes for some files.
+  read(data)
 
   const ref = await midis.add({
     url,

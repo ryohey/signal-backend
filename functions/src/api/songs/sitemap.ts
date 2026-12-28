@@ -1,6 +1,6 @@
 import { type Firestore, Timestamp } from "firebase-admin/firestore"
 import { Hono } from "hono"
-import { publicSongs } from "./songs.js"
+import { publicSongs, publishedSongs } from "./songs.js"
 
 /** With as many authors at most, this is what one sitemap can hold */
 const MAX_SONGS = 25_000
@@ -19,7 +19,7 @@ export interface Sitemap {
 }
 
 const loadSitemap = async (db: Firestore): Promise<Sitemap> => {
-  const { docs } = await publicSongs(db)
+  const { docs } = await publishedSongs(publicSongs(db))
     .orderBy("publishedAt", "desc")
     .limit(MAX_SONGS)
     .select("userId", "updatedAt", "publishedAt")

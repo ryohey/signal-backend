@@ -624,6 +624,42 @@ test("the owner can change and delete a hidden song, but not publish it", async 
 
   await song.hide.$post({ param }, as("admin"))
   expect((await song.$delete({ param }, as("alice"))).status).toBe(204)
+  // firestore.rules look for it, so that nobody uses the ID again
+  expect((await db.doc("hiddenSongs/a").get()).exists).toBe(true)
+})
+
+interface SongsPage {
+  songs: { id: string }[]
+  nextCursor: string | null
+}
+
+test("broken and future dates do not get into the lists", async () => {
+  await addSong("good")
+  await Promise.all(
+    ["z", null, Timestamp.fromMillis(Date.now() + 1e10)].flatMap(
+      (publishedAt, i) =>
+        Array.from({ length: 3 }, (_, j) =>
+          addSong(`bad${i}${j}`, { publishedAt, tags: ["x"] }),
+        ),
+    ),
+  )
+  const ids = async (query: object) => {
+    const res = await api.songs.$get({ query: { limit: "2", ...query } })
+    expect(res.status).toBe(200)
+    const { songs, nextCursor } = (await res.json()) as SongsPage
+    expect(nextCursor).toBeNull()
+    return songs.map(({ id }) => id)
+  }
+  expect(await ids({})).toEqual(["good"])
+  expect(await ids({ tag: "x" })).toEqual([])
+  expect(await ids({ q: "bad" })).toEqual([])
+  expect(await ids({ sort: "popular-month" })).toEqual([])
+  const res = await api.users[":id"].songs.$get({
+    param: { id: "alice" },
+    query: {},
+  })
+  const { songs } = (await res.json()) as SongsPage
+  expect(songs.map(({ id }) => id)).toEqual(["good"])
 })
 
 test("administrators can not open or hide songs that are just private", async () => {

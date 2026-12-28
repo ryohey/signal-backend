@@ -96,12 +96,31 @@ const listSongs = async (
 export const publicSongs = (db: Firestore) =>
   db.collection("songs").where("isPublic", "==", true)
 
+/** The clocks of Firestore and of this server can differ */
+const CLOCK_TOLERANCE_MS = 60 * 1000
+
+/**
+ * For lists by the date of publishing. Only dates up to now count: Firestore
+ * also orders other types and dates in the future, and puts them first.
+ */
+export const songsPublishedAfter = (songs: Query, date: Timestamp) =>
+  songs
+    .where("publishedAt", ">", date)
+    .where(
+      "publishedAt",
+      "<=",
+      Timestamp.fromMillis(Date.now() + CLOCK_TOLERANCE_MS),
+    )
+
+export const publishedSongs = (songs: Query) =>
+  songsPublishedAfter(songs, Timestamp.fromMillis(0))
+
 export const listPublicSongs = (db: Firestore, page: Page) =>
-  listSongs(publicSongs(db), "publishedAt", page)
+  listSongs(publishedSongs(publicSongs(db)), "publishedAt", page)
 
 export const listSongsWithTag = (db: Firestore, tag: string, page: Page) =>
   listSongs(
-    publicSongs(db).where("tags", "array-contains", tag),
+    publishedSongs(publicSongs(db).where("tags", "array-contains", tag)),
     "publishedAt",
     page,
   )
@@ -124,8 +143,10 @@ export const listPopularSongsOfMonth = async (
   db: Firestore,
   { limit }: Pick<Page, "limit">,
 ) => {
-  const { docs } = await publicSongs(db)
-    .where("publishedAt", ">", Timestamp.fromMillis(Date.now() - MONTH_MS))
+  const { docs } = await songsPublishedAfter(
+    publicSongs(db),
+    Timestamp.fromMillis(Date.now() - MONTH_MS),
+  )
     .orderBy("publishedAt", "desc")
     .limit(MAX_SONGS_OF_MONTH)
     .get()
@@ -154,7 +175,7 @@ export const listSongsOfUser = (
         page,
       )
     : listSongs(
-        publicSongs(db).where("userId", "==", userId),
+        publishedSongs(publicSongs(db).where("userId", "==", userId)),
         "publishedAt",
         page,
       )
@@ -522,6 +543,13 @@ export const unpublishSong = (
     return true
   })
 
+/**
+ * Remembers the ID of a hidden song that was deleted. firestore.rules let nobody
+ * make a song with it, which would be at the same address. Holds nothing else.
+ */
+export const getHiddenSongRef = (db: Firestore, id: string) =>
+  db.collection("hiddenSongs").doc(id)
+
 export const deleteSong = async (
   db: Firestore,
   id: string,
@@ -531,6 +559,9 @@ export const deleteSong = async (
     const song = await getOwnSong(db, transaction, id, userId)
     if (song === null) {
       return false
+    }
+    if (song.isHidden) {
+      transaction.set(getHiddenSongRef(db, id), {})
     }
     transaction.delete(song.ref)
     if (song.dataRef !== null) {

@@ -4,32 +4,62 @@ service cloud.firestore {
     // Everything other people may see comes from the function `api`, which these
     // rules do not apply to. Only the editor still reads and writes here, and
     // only what belongs to the person who is signed in.
+    // Released editors write exactly these fields, and nothing else can be
+    // written. The API reads many of these documents at once, so their size is
+    // limited too.
+    function isText(value, maxLength) {
+      return value is string && value.size() <= maxLength;
+    }
+    function isProfile(data) {
+      return isText(data.name, 1000)
+        && (data.get("bio", null) == null || isText(data.bio, 10000));
+    }
     match /songs/{songId} {
+      function isOwner() {
+        return request.auth != null && request.auth.uid == resource.data.userId;
+      }
       // Only the function `api` may hide a song or show it again. While it is
       // hidden, its owner can not publish it.
-      function keepsHidden() {
-        let before = resource.data.get("hiddenAt", null);
-        return request.resource.data.get("hiddenAt", null) == before
-          && (before == null || request.resource.data.get("isPublic", false) != true);
+      function isHidden() {
+        return resource.data.get("hiddenAt", null) != null;
       }
-      // The function `api` limits how long these are
-      function keepsDetails() {
-        return request.resource.data.get("description", null) == resource.data.get("description", null)
-          && request.resource.data.get("tags", null) == resource.data.get("tags", null);
+      function changes(field) {
+        return field in request.resource.data.diff(resource.data).affectedKeys();
       }
-      allow read: if request.auth != null && request.auth.uid == resource.data.userId;
-      allow delete: if request.auth != null && request.auth.uid == resource.data.userId;
-      allow update: if request.auth != null 
-        && request.auth.uid == resource.data.userId 
-        && request.auth.uid == request.resource.data.userId 
-        && request.resource.data.createdAt == resource.data.createdAt 
-        && keepsHidden()
-        && keepsDetails()
-        && (!request.resource.data.keys().hasAny(["playCount"]) || request.resource.data.playCount == resource.data.playCount);
-      allow create: if request.auth != null 
-        && request.auth.uid == request.resource.data.userId 
-        && !request.resource.data.keys().hasAny(["description", "tags"])
-        && (!request.resource.data.keys().hasAny(["playCount"]) || request.resource.data.playCount == 0);
+      // The lists are ordered by it, so nobody can choose it
+      function isPublishedNow() {
+        return request.resource.data.publishedAt == null
+          || request.resource.data.publishedAt == request.time;
+      }
+      // A copy of the profile
+      function isAuthor(user) {
+        return user is map
+          && user.keys().hasOnly(["id", "name", "bio", "createdAt", "updatedAt"])
+          && isProfile(user);
+      }
+      allow read: if isOwner();
+      // Without its document, a hidden song could be made again with its ID. The
+      // function `api` can delete it, because it remembers the ID.
+      allow delete: if isOwner() && !isHidden();
+      allow update: if isOwner()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(["name", "updatedAt", "isPublic", "publishedAt", "user"])
+        && (!changes("name") || isText(request.resource.data.name, 1000))
+        && (!changes("updatedAt") || request.resource.data.updatedAt == request.time)
+        && (!changes("isPublic") || request.resource.data.isPublic is bool)
+        && (!isHidden() || request.resource.data.get("isPublic", false) != true)
+        && (!changes("publishedAt") || isPublishedNow())
+        && (!changes("user") || isAuthor(request.resource.data.user));
+      allow create: if request.auth != null
+        && request.auth.uid == request.resource.data.userId
+        && request.resource.data.keys()
+          .hasOnly(["name", "createdAt", "updatedAt", "dataRef", "userId", "playCount"])
+        && isText(request.resource.data.name, 1000)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.dataRef is path
+        && request.resource.data.get("playCount", 0) == 0
+        && !exists(/databases/$(database)/documents/hiddenSongs/$(songId));
     }
     match /songData/{songDataId} {
       allow read: if request.auth != null && request.auth.uid == resource.data.userId;
@@ -38,14 +68,27 @@ service cloud.firestore {
       allow create: if request.auth != null && request.auth.uid == request.resource.data.userId;
     }
     match /midis/{midiId} {
-      allow read: if true
-      allow write: if false
+      // Not a list, because the addresses that people opened can be private
+      allow get: if true;
+      allow write: if false;
     }
     match /users/{userId} {
       allow read: if request.auth != null && request.auth.uid == userId;
       allow delete: if request.auth != null && request.auth.uid == userId;
-      allow update: if request.auth != null && request.auth.uid == userId && request.resource.data.createdAt == resource.data.createdAt;
-      allow create: if request.auth != null && request.auth.uid == userId;
+      // The function `syncUserToSongs` copies all of it to every song
+      allow update: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(["name", "bio", "updatedAt"])
+        && isProfile(request.resource.data)
+        && request.resource.data.updatedAt is timestamp;
+      allow create: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.data.keys()
+          .hasOnly(["name", "bio", "createdAt", "updatedAt"])
+        && isProfile(request.resource.data)
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.updatedAt is timestamp;
     }
   }
 }

@@ -15,7 +15,9 @@ import {
   increment,
   orderBy,
   query,
+  serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
 } from "firebase/firestore"
@@ -59,7 +61,86 @@ const update = async (
 
 const others = [null, "other"] as const
 
+// What released editors write
+const newSong = (userId: string) => ({
+  name: "song",
+  createdAt: serverTimestamp(),
+  updatedAt: serverTimestamp(),
+  dataRef: doc(firestoreOf("owner"), "songData/a"),
+  userId,
+})
+const profile = () => ({
+  name: "Owner",
+  bio: "",
+  createdAt: Timestamp.now(),
+  updatedAt: Timestamp.now(),
+})
+
 describe("songs", () => {
+  it("lets released editors save, publish and unpublish a song", async () => {
+    const ref = doc(firestoreOf("owner"), "songs/editor")
+    await assertSucceeds(setDoc(ref, newSong("owner")))
+    await assertSucceeds(
+      updateDoc(ref, { name: "x", updatedAt: serverTimestamp() }),
+    )
+    await assertSucceeds(
+      updateDoc(ref, {
+        isPublic: true,
+        publishedAt: serverTimestamp(),
+        user: { id: "owner", ...profile() },
+      }),
+    )
+    await assertSucceeds(updateDoc(ref, { name: "y" }))
+    await assertSucceeds(updateDoc(ref, { isPublic: false, publishedAt: null }))
+    await assertSucceeds(deleteDoc(ref))
+  })
+
+  it.each<object>([
+    { publishedAt: "z" },
+    { publishedAt: Timestamp.fromMillis(253_000_000_000_000) },
+    { publishedAt: deleteField() },
+    { updatedAt: "z" },
+    { createdAt: 2 },
+    { name: "x".repeat(1001) },
+    { name: 1 },
+    { name: deleteField() },
+    { isPublic: "yes" },
+    { user: { name: "x".repeat(1001) } },
+    { user: { name: "x", more: "x" } },
+    { user: { bio: "x" } },
+    { user: "x" },
+    { expiresAt: Timestamp.now() },
+    { other: "x" },
+  ])("does not let the owner write %j", async (change) => {
+    await assertFails(update("owner", change, { publishedAt: 1, updatedAt: 1 }))
+  })
+
+  it.each<object>([
+    { isPublic: true },
+    { publishedAt: "z" },
+    { createdAt: "z" },
+    { updatedAt: Timestamp.fromMillis(1) },
+    { name: 1 },
+    { dataRef: "x" },
+    { playCount: 1 },
+    { userId: "other" },
+  ])("does not let anyone make a song with %j", async (fields) => {
+    const ref = doc(collection(firestoreOf("owner"), "songs"))
+    await assertFails(setDoc(ref, { ...newSong("owner"), ...fields }))
+  })
+
+  it("keeps the ID of a hidden song", async () => {
+    await update("owner", { name: "x" }, { isPublic: false, hiddenAt: 5 })
+    const ref = doc(firestoreOf("owner"), "songs/a")
+    await assertFails(deleteDoc(ref))
+    // As the API leaves it
+    await env.withSecurityRulesDisabled(async (context) => {
+      await deleteDoc(doc(context.firestore(), "songs/a"))
+      await setDoc(doc(context.firestore(), "hiddenSongs/a"), {})
+    })
+    await assertFails(setDoc(ref, newSong("owner")))
+  })
+
   it.each([
     { playCount: increment(1) },
     { name: "x" },
@@ -113,9 +194,7 @@ describe("songs", () => {
     }
     const add = (id: string, details: object) =>
       setDoc(doc(firestoreOf("owner"), `songs/${id}`), {
-        name: "song",
-        userId: "owner",
-        createdAt: 1,
+        ...newSong("owner"),
         ...details,
       })
     await assertSucceeds(add("new-1", {}))
@@ -172,6 +251,7 @@ describe("reading a document", () => {
     "oauthTokens/a",
     "previews/a",
     "settings/review",
+    "hiddenSongs/a",
   ])("keeps %s to the API", async (path) => {
     await env.withSecurityRulesDisabled((context) =>
       setDoc(doc(context.firestore(), path), { userId: "other" }),
@@ -185,8 +265,33 @@ describe("reading a document", () => {
     await assertSucceeds(getDoc(doc(firestoreOf("other"), "users/other")))
   })
 
-  it("lets everyone read an imported MIDI file", async () => {
+  it("lets everyone read an imported MIDI file, but not list them", async () => {
     await assertSucceeds(getDoc(doc(firestoreOf(null), "midis/a")))
+    for (const viewer of ["owner", null] as const) {
+      await assertFails(getDocs(collection(firestoreOf(viewer), "midis")))
+    }
+  })
+})
+
+describe("profiles", () => {
+  it("lets released editors save a profile", async () => {
+    const ref = doc(firestoreOf("owner"), "users/owner")
+    await env.withSecurityRulesDisabled((context) =>
+      deleteDoc(doc(context.firestore(), "users/owner")),
+    )
+    await assertSucceeds(setDoc(ref, profile()))
+    await assertSucceeds(
+      updateDoc(ref, { name: "x", bio: "y", updatedAt: Timestamp.now() }),
+    )
+    for (const change of [
+      { name: "x".repeat(1001) },
+      { bio: "x".repeat(10001) },
+      { name: 1 },
+      { other: "x" },
+      { createdAt: Timestamp.fromMillis(1) },
+    ]) {
+      await assertFails(updateDoc(ref, change))
+    }
   })
 })
 

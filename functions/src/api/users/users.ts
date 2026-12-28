@@ -1,6 +1,7 @@
 import type { Auth } from "firebase-admin/auth"
 import { type Firestore, Timestamp } from "firebase-admin/firestore"
 import { z } from "zod"
+import { getHiddenSongRef } from "../songs/songs.js"
 
 export interface User {
   id: string
@@ -71,15 +72,21 @@ export const deleteUser = async (
       "connections",
       "oauthTokens",
     ].map((name) =>
-      db.collection(name).where("userId", "==", id).select().get(),
+      db.collection(name).where("userId", "==", id).select("hiddenAt").get(),
     ),
   )
+  const hiddenSongs = snapshots
+    .flatMap(({ docs }) => docs)
+    .filter((doc) => doc.get("hiddenAt") != null)
   const refs = [
     ...snapshots.flatMap(({ docs }) => docs.map(({ ref }) => ref)),
     db.collection("users").doc(id),
   ]
   const writer = db.bulkWriter()
-  const deletions = Promise.all(refs.map((ref) => writer.delete(ref)))
+  const deletions = Promise.all([
+    ...hiddenSongs.map((doc) => writer.set(getHiddenSongRef(db, doc.id), {})),
+    ...refs.map((ref) => writer.delete(ref)),
+  ])
   await Promise.all([deletions, writer.close()])
 
   await db.recursiveDelete(
