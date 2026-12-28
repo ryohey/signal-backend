@@ -40,8 +40,24 @@ for role in \
     --member="serviceAccount:$ACCOUNT" --role="$role" --condition=None
 done
 
-# The accounts that the functions run as
+# The account that the functions run as, see functions/src/serviceAccount.ts
+RUNTIME="functions-runtime@$PROJECT.iam.gserviceaccount.com"
+gcloud iam service-accounts describe "$RUNTIME" --project="$PROJECT" \
+  >/dev/null 2>&1 ||
+  gcloud iam service-accounts create functions-runtime --project="$PROJECT" \
+    --display-name="Functions"
+for role in roles/datastore.user roles/firebaseauth.admin; do
+  retry gcloud projects add-iam-policy-binding "$PROJECT" \
+    --member="serviceAccount:$RUNTIME" --role="$role" --condition=None
+done
+# It signs tokens only for itself, for the account for reviews
+retry gcloud iam service-accounts add-iam-policy-binding "$RUNTIME" \
+  --project="$PROJECT" --member="serviceAccount:$RUNTIME" \
+  --role=roles/iam.serviceAccountTokenCreator
+
+# The default accounts are for disableApp and for builds
 for runtime in \
+  "$RUNTIME" \
   "$PROJECT@appspot.gserviceaccount.com" \
   "$NUMBER-compute@developer.gserviceaccount.com"; do
   retry gcloud iam service-accounts add-iam-policy-binding "$runtime" \

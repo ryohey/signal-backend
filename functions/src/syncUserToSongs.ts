@@ -1,9 +1,11 @@
 import { getFirestore } from "firebase-admin/firestore"
 import * as functions from "firebase-functions/v1"
+import { SERVICE_ACCOUNT } from "./serviceAccount.js"
 
 // Songs hold a copy of the profile of their author
-export const syncUserToSongs = functions.firestore
-  .document("users/{userId}")
+export const syncUserToSongs = functions
+  .runWith({ serviceAccount: SERVICE_ACCOUNT })
+  .firestore.document("users/{userId}")
   .onUpdate(async (change, context) => {
     const newValue = change.after.data()
     const userId = context.params.userId

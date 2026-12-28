@@ -5,10 +5,9 @@
 set -euo pipefail
 
 PROJECT=signal-9546d
-NUMBER=$(gcloud projects describe "$PROJECT" --format="value(projectNumber)")
 # The account that the function `api` runs as. It may sign tokens only for
 # itself, with which the reviewer signs in.
-RUNTIME="$NUMBER-compute@developer.gserviceaccount.com"
+RUNTIME="functions-runtime@$PROJECT.iam.gserviceaccount.com"
 
 gcloud services enable iamcredentials.googleapis.com --project="$PROJECT"
 gcloud iam service-accounts add-iam-policy-binding "$RUNTIME" \
