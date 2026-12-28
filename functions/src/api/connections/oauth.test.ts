@@ -224,6 +224,24 @@ test.each([
   expect((await db.collection("oauthTokens").get()).size).toBe(0)
 })
 
+test.each([undefined, ""])(
+  "connects without a resource (%j)",
+  async (resource) => {
+    const { resource: _, ...rest } = accessRequest
+    const query = new URLSearchParams({
+      ...rest,
+      ...(resource !== undefined && { resource }),
+    })
+    expect((await app.request(`/access-requests?${query}`)).status).toBe(200)
+
+    const res = await allow("alice", { resource })
+    expect(res.status).toBe(201)
+    const { url } = (await res.json()) as { url: string }
+    const code = new URL(url).searchParams.get("code") ?? ""
+    expect((await exchange(code)).status).toBe(200)
+  },
+)
+
 test("only the person can allow it", async () => {
   expect((await allow(null)).status).toBe(401)
 })
