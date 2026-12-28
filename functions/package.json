@@ -14,7 +14,6 @@
     "@hono/node-server": "2.2.0",
     "@hono/zod-validator": "0.9.2",
     "@modelcontextprotocol/server": "2.6.0",
-    "@tonejs/midi": "2.0.28",
     "axios": "1.23.0",
     "firebase-admin": "14.7.0",
     "firebase-functions": "7.4.1",

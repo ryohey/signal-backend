@@ -68,18 +68,24 @@ const splitChannels = (events: Ticked[]): Ticked[][] => {
 /** An end belongs to the earliest start that has none, as in the editor */
 const readNotes = (events: Ticked[]): Note[] => {
   const notes: Note[] = []
-  const started = new Map<number, { tick: number; velocity: number }[]>()
+  // Not Array.shift, which takes long when a file has very many starts
+  const started = new Map<
+    number,
+    { starts: { tick: number; velocity: number }[]; ended: number }
+  >()
   for (const e of events) {
     if (e.type !== "channel") {
       continue
     }
     if (e.subtype === "noteOn") {
-      const starts = started.get(e.noteNumber) ?? []
-      starts.push({ tick: e.tick, velocity: Math.min(e.velocity, 127) })
-      started.set(e.noteNumber, starts)
+      const key = started.get(e.noteNumber) ?? { starts: [], ended: 0 }
+      key.starts.push({ tick: e.tick, velocity: Math.min(e.velocity, 127) })
+      started.set(e.noteNumber, key)
     } else if (e.subtype === "noteOff") {
-      const start = started.get(e.noteNumber)?.shift()
-      if (start !== undefined) {
+      const key = started.get(e.noteNumber)
+      const start = key?.starts[key.ended]
+      if (key !== undefined && start !== undefined) {
+        key.ended++
         const { tick, velocity } = start
         notes.push([tick, Math.max(1, e.tick - tick), e.noteNumber, velocity])
       }

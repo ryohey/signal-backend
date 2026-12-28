@@ -1,8 +1,10 @@
 import { z } from "zod"
+import { MAX_MIDI_BYTES } from "../midi/midi.js"
 import {
   channelSchema,
   colorSchema,
   countItems,
+  estimateBytes,
   eventsSchema,
   getLastTick,
   loopSchema,
@@ -261,8 +263,11 @@ const copy = (song: Song, edit: EditOf<"copy">): Song => {
   const isInside = (tick: number) => tick >= from && tick < to
   const notes = source.notes.filter(([tick]) => isInside(tick))
   const events = source.events.filter(({ tick }) => isInside(tick))
-  if ((notes.length + events.length) * times > MAX_ITEMS) {
-    throw new EditError("The copies would have too many notes and events")
+  if (
+    (notes.length + events.length) * times > MAX_ITEMS ||
+    estimateBytes({ notes, events }) * times > MAX_MIDI_BYTES
+  ) {
+    throw new EditError("The copies would be too large")
   }
   const length = to - from
   const offsets = Array.from({ length: times }, (_, i) => at + i * length)
@@ -414,6 +419,12 @@ const checkSize = (song: Song) => {
       `The song would have ${count} notes and events. ${MAX_ITEMS} are possible.`,
     )
   }
+  const bytes = song.tracks.reduce((sum, t) => sum + estimateBytes(t), 0)
+  if (bytes > MAX_MIDI_BYTES) {
+    throw new EditError(
+      "The song would be too large. Leave out some notes or events.",
+    )
+  }
   if (getLastTick(song) > MAX_TICK || song.tracks.length > MAX_TRACKS) {
     throw new EditError(
       "The song would become too long, or have too many tracks",
@@ -422,10 +433,23 @@ const checkSize = (song: Song) => {
   return song
 }
 
+/**
+ * Every edit goes through the whole song. Limits how long one request keeps the
+ * others waiting, and is far more than usual edits need.
+ */
+const MAX_WORK = 4_000_000
+
 /** Applies the edits one after another. Throws an EditError if one does not fit. */
-export const editSong = (song: Song, edits: Edit[]): Song =>
-  edits.reduce((song, edit, i) => {
+export const editSong = (song: Song, edits: Edit[]): Song => {
+  let work = 0
+  return edits.reduce((song, edit, i) => {
     try {
+      work += countItems(song)
+      if (work > MAX_WORK) {
+        throw new EditError(
+          "These are too many edits at once for a song of this size. Send fewer of them.",
+        )
+      }
       return checkSize(normalizeSong(applyEdit(song, edit)))
     } catch (e) {
       throw e instanceof EditError
@@ -433,3 +457,4 @@ export const editSong = (song: Song, edits: Edit[]): Song =>
         : e
     }
   }, song)
+}

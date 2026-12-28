@@ -252,6 +252,73 @@ describe("MIDI file", () => {
   })
 })
 
+describe("limits of edits", () => {
+  const withEvents = (...events: Song["tracks"][number]["events"]) =>
+    parse({ name: "", tracks: [{}, { channel: 0, events }] })
+  const copies = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      op: "copy" as const,
+      track: 1,
+      from: 0,
+      to: 256 ** i,
+      at: 256 ** i,
+      times: 255,
+    }))
+
+  test("counts texts and bytes, and not only events", () => {
+    const text = { tick: 0, subtype: "text", text: "a".repeat(10000) } as const
+    const data = {
+      tick: 0,
+      subtype: "sysEx",
+      data: Array(10000).fill(1),
+    } as const
+    for (const e of [text, data]) {
+      expect(() => edit(withEvents(e), ...copies(1))).toThrow("too large")
+      expect(() => edit(withEvents(e), ...copies(2))).toThrow("too large")
+    }
+    expect(
+      eventsCount(edit(withEvents({ ...text, text: "a" }), ...copies(1))),
+    ).toBe(256)
+  })
+
+  test("refuses very many edits of a large song at once", () => {
+    const notes = Array.from({ length: 50_000 }, (_, i) => [i, 1, 60, 100])
+    const song = parse({ name: "", tracks: [{}, { channel: 0, notes }] })
+    const transform = { op: "transform" as const, tracks: [1] }
+    expect(() => edit(song, transform, transform)).not.toThrow()
+    expect(() => edit(song, ...Array(200).fill(transform))).toThrow(
+      "too many edits",
+    )
+  })
+
+  const eventsCount = (song: Song) => song.tracks[1]?.events.length
+})
+
+test("reads a file with very many notes on one key fast", () => {
+  const count = 100_000
+  const event = (subtype: "noteOn" | "noteOff") =>
+    ({
+      type: "channel",
+      subtype,
+      deltaTime: 0,
+      channel: 0,
+      noteNumber: 60,
+      velocity: 9,
+    }) as const
+  const midi = write(
+    [
+      [
+        ...Array(count).fill(event("noteOn")),
+        ...Array(count).fill(event("noteOff")),
+      ],
+    ],
+    480,
+  )
+  const start = performance.now()
+  expect(songFromMidi("", midi).tracks[1]?.notes).toHaveLength(count)
+  expect(performance.now() - start).toBeLessThan(3000)
+})
+
 describe("edits", () => {
   const notesOf = (song: Song, track = 1) => song.tracks[track]?.notes
   const eventsOf = (song: Song, track = 1) => song.tracks[track]?.events

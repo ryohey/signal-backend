@@ -7,7 +7,13 @@ import {
 } from "firebase-admin/firestore"
 import { z } from "zod"
 import { encodeCursor } from "./cursor.js"
-import { getSongs, type Page, publicSongs } from "./songs.js"
+import {
+  getSongs,
+  type Page,
+  publicSongs,
+  publishedSongs,
+  songsPublishedAfter,
+} from "./songs.js"
 
 // Firestore can not search in text. The names and tags of all public songs are
 // kept in one document instead, so that a search does not read every song. It
@@ -72,9 +78,8 @@ const loadIndex = async (db: Firestore): Promise<Entry[]> => {
       .array()
       .parse(JSON.parse(gunzipSync(stored.get("data")).toString()))
     const newer = await loadEntries(
-      publicSongs(db).where(
-        "publishedAt",
-        ">",
+      songsPublishedAfter(
+        publicSongs(db),
         Timestamp.fromMillis(createdAt.toMillis() - CLOCK_TOLERANCE_MS),
       ),
     )
@@ -82,7 +87,7 @@ const loadIndex = async (db: Firestore): Promise<Entry[]> => {
     return [...newer, ...entries.filter(([, id]) => !newerIds.has(id))]
   }
 
-  const entries = await loadEntries(publicSongs(db))
+  const entries = await loadEntries(publishedSongs(publicSongs(db)))
   await ref.set({
     data: gzipSync(JSON.stringify(entries)),
     createdAt: Timestamp.fromMillis(now),

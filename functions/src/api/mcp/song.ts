@@ -224,6 +224,29 @@ export const countItems = ({ tracks }: Song) =>
     0,
   )
 
+const MIN_EVENT_BYTES = 3
+
+/**
+ * What an event needs in a MIDI file, or a little less. A few events with long
+ * texts can need more than thousands of notes.
+ */
+const estimateEventBytes = (e: SongEvent) =>
+  MIN_EVENT_BYTES +
+  ("text" in e ? e.text.length : 0) +
+  ("data" in e && Array.isArray(e.data) ? e.data.length : 0)
+
+/** The start and the end */
+const NOTE_BYTES = 8
+
+export const estimateBytes = ({
+  notes,
+  events,
+}: Pick<Track, "notes" | "events">) =>
+  events.reduce(
+    (bytes, e) => bytes + estimateEventBytes(e),
+    notes.length * NOTE_BYTES,
+  )
+
 /** Where the last note ends, or the last event is */
 export const getLastTick = ({ tracks }: Pick<Song, "tracks">) =>
   tracks.reduce((last, { notes, events }) => {

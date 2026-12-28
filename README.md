@@ -52,7 +52,7 @@ Only for administrators. Others get 403.
 
 - `GET /reports` - Reported songs that are still public, the one with the newest report first.
 - `DELETE /songs/:id/reports` - Keeps the song as it is and deletes its reports.
-- `POST /songs/:id/hide` - Takes a published song down and deletes its reports. Its owner still sees it with `isHidden`, but gets 403 when publishing it.
+- `POST /songs/:id/hide` - Takes a published song down and deletes its reports. Its owner still sees it with `isHidden`, but gets 403 when publishing it. When the owner deletes it, its ID stays in `hiddenSongs` and can not be used again.
 - `POST /songs/:id/unhide` - Makes it public again, unless its owner unpublished it in the meantime.
 
 To make someone an administrator, open Firestore in the Firebase console and add a document to the collection `admins`. Its ID is the user ID of the person, which Authentication shows, and it needs no fields. Delete the document to take the right back.
