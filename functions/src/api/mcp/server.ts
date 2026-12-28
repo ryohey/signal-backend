@@ -182,6 +182,13 @@ const WITH_OR_WITHOUT_ACCOUNT = {
   securitySchemes: [{ type: "noauth" }, OAUTH],
 }
 
+/** ChatGPT wants all three hints, also where the first one says enough */
+const READS = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  openWorldHint: false,
+}
+
 /**
  * For tools that replace a song. The stores want both hints as soon as one use
  * of a tool needs them: the history of a song does not keep every version,
@@ -351,7 +358,7 @@ const createServer = (
         from: z.number().int().min(0).default(0),
         to: z.number().int().min(1).optional(),
       }),
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: READS,
       _meta: WITH_OR_WITHOUT_ACCOUNT,
     },
     async ({ song_id, tracks, from, to = Number.POSITIVE_INFINITY }) => {
@@ -394,7 +401,7 @@ const createServer = (
           .optional()
           .describe("The next_cursor of the answer before, for more songs"),
       }),
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: READS,
       _meta: WITH_ACCOUNT,
     },
     async ({ cursor }) => {
