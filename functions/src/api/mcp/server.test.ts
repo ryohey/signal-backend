@@ -85,6 +85,7 @@ test("lists tools with what the stores ask for", async () => {
     expect(title).toBeTruthy()
     expect(description).toBeTruthy()
     expect(annotations.readOnlyHint).toBeTypeOf("boolean")
+    expect(annotations.destructiveHint).toBeTypeOf("boolean")
     expect(annotations.openWorldHint).toBeTypeOf("boolean")
   }
   // They can replace a song, which may be published
