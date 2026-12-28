@@ -55,7 +55,9 @@ export const accessRequestSchema = z.object({
   // The base64url of a SHA-256
   code_challenge: z.string().regex(/^[\w-]{43}$/),
   code_challenge_method: z.literal("S256"),
-  resource: z.string().max(500),
+  // OpenAI's page for submitting plugins leaves it out, and the page `connect`
+  // sends "" then. Tokens are for signal in any case.
+  resource: z.string().max(500).optional(),
   scope: z.string().max(500).optional(),
   state: z.string().max(5000).optional(),
 })
@@ -68,7 +70,7 @@ const checkRequest = async (
   loadClient: ClientLoader,
   { client_id, redirect_uri, resource }: AccessRequest,
 ) => {
-  if (resource !== getResource(urls)) {
+  if (resource && resource !== getResource(urls)) {
     return null
   }
   const client = await loadClient(client_id)
